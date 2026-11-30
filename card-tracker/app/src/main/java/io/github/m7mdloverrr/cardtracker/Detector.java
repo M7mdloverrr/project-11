@@ -131,6 +131,10 @@ public final class Detector {
                 int gap = o.x0 > gx1 ? o.x0 - gx1 : gx0 - o.x1;
                 if (gap > 0.35 * r.h()) continue;
                 if (!rankAbove(o, s) && !(o.cx() > s.x0 - 1.4 * s.w() && o.cx() < s.x1 + 1.4 * s.w())) continue;
+                // Only "10" has two glyphs; its "1" is narrow. Stops neighbouring cards' ranks merging.
+                if (group.size() > 1) continue;
+                Comp left = o.x0 < r.x0 ? o : r, right = left == o ? r : o;
+                if (left.w() > 0.5 * left.h() || right.w() < 0.5 * right.h()) continue;
                 group.add(ri);
                 gx0 = Math.min(gx0, o.x0); gx1 = Math.max(gx1, o.x1);
                 gy0 = Math.min(gy0, o.y0); gy1 = Math.max(gy1, o.y1);

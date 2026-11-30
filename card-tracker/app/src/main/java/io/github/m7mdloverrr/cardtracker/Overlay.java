@@ -2,16 +2,12 @@ package io.github.m7mdloverrr.cardtracker;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
-import android.text.SpannableStringBuilder;
-import android.text.Spanned;
-import android.text.style.ForegroundColorSpan;
-import android.text.style.StrikethroughSpan;
-import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -19,27 +15,29 @@ import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** Floating, draggable panel listing every card by suit. */
+/** Floating, draggable panel showing the cards played so far, by suit. */
 final class Overlay {
     private static final int[] ORDER = {0, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1}; // A K Q J 10 ... 2
-    private static final int C_OUT = Color.WHITE, C_MINE = Color.parseColor("#66BB6A"), C_PLAYED = Color.parseColor("#5A6066");
+    private static final int RED = Color.parseColor("#EF5350"), COUNT = Color.parseColor("#FFCA28");
 
     private final Context ctx;
     private final Tracker tracker;
-    private final Runnable onClose;
+    private final SharedPreferences prefs;
     private final WindowManager wm;
     private final WindowManager.LayoutParams lp;
-    private final LinearLayout root, body;
-    private final TextView[] rows = new TextView[4];
-    private final TextView status, collapseBtn;
-    private boolean shown, collapsed;
+    private final LinearLayout root, table, easy;
+    private final TextView[][] cells = new TextView[4][13];
+    private final TextView[] counts = new TextView[4], easyCounts = new TextView[4];
+    private final TextView status, modeBtn, collapseBtn;
+    private boolean shown, collapsed, easyMode;
     private final int[] loc = new int[2];
 
     @SuppressLint("ClickableViewAccessibility")
     Overlay(Context ctx, Tracker tracker, Runnable onClose) {
         this.ctx = ctx;
         this.tracker = tracker;
-        this.onClose = onClose;
+        prefs = ctx.getSharedPreferences("overlay", Context.MODE_PRIVATE);
+        easyMode = prefs.getBoolean("easy", false);
         wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
         int type = Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE;
         lp = new WindowManager.LayoutParams(-2, -2, type,
@@ -62,23 +60,60 @@ final class Overlay {
         LinearLayout header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        status = label("✥ ♠♥♦♣", 12, Color.parseColor("#B0BEC5"));
+        status = label("✥", 12, Color.parseColor("#B0BEC5"));
         status.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         header.addView(status);
-        header.addView(btn("↺", v -> { tracker.reset(); refresh(-1, false, true); }));
+        modeBtn = btn("", v -> setEasy(!easyMode));
+        modeBtn.setTextSize(12);
+        header.addView(modeBtn);
+        header.addView(btn("↺", v -> { tracker.reset(); refresh(false, true); }));
         collapseBtn = btn("–", v -> setCollapsed(!collapsed));
         header.addView(collapseBtn);
         header.addView(btn("✕", v -> onClose.run()));
         root.addView(header);
 
-        body = new LinearLayout(ctx);
-        body.setOrientation(LinearLayout.VERTICAL);
+        table = new LinearLayout(ctx);
+        table.setOrientation(LinearLayout.VERTICAL);
         for (int s = 0; s < 4; s++) {
-            rows[s] = label("", 13, Color.WHITE);
-            rows[s].setTypeface(Typeface.MONOSPACE);
-            body.addView(rows[s]);
+            LinearLayout row = new LinearLayout(ctx);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView suit = label(Detector.SUITS[s], 15, suitColor(s));
+            suit.setGravity(Gravity.CENTER);
+            row.addView(suit, new LinearLayout.LayoutParams(dp(16), -2));
+            counts[s] = label("0", 13, COUNT);
+            counts[s].setTypeface(Typeface.DEFAULT_BOLD);
+            counts[s].setGravity(Gravity.CENTER);
+            row.addView(counts[s], new LinearLayout.LayoutParams(dp(20), -2));
+            for (int i = 0; i < 13; i++) {
+                TextView c = label("", 12, suitColor(s));
+                c.setTypeface(Typeface.DEFAULT_BOLD);
+                c.setGravity(Gravity.CENTER);
+                GradientDrawable cb = new GradientDrawable();
+                cb.setColor(Color.argb(40, 255, 255, 255));
+                cb.setCornerRadius(dp(3));
+                c.setBackground(cb);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(19), dp(20));
+                clp.setMargins(dp(1), dp(1), dp(1), dp(1));
+                row.addView(c, clp);
+                cells[s][i] = c;
+            }
+            table.addView(row);
         }
-        root.addView(body);
+        root.addView(table);
+
+        easy = new LinearLayout(ctx);
+        easy.setOrientation(LinearLayout.HORIZONTAL);
+        easy.setGravity(Gravity.CENTER_VERTICAL);
+        for (int s = 0; s < 4; s++) {
+            TextView suit = label(Detector.SUITS[s], 18, suitColor(s));
+            suit.setPadding(dp(s == 0 ? 2 : 10), 0, dp(3), 0);
+            easy.addView(suit);
+            easyCounts[s] = label("0", 18, COUNT);
+            easyCounts[s].setTypeface(Typeface.DEFAULT_BOLD);
+            easy.addView(easyCounts[s]);
+        }
+        root.addView(easy);
 
         View.OnTouchListener drag = new View.OnTouchListener() {
             float sx, sy; int ox, oy; boolean moved;
@@ -100,8 +135,10 @@ final class Overlay {
             }
         };
         status.setOnTouchListener(drag);
-        body.setOnTouchListener(drag);
-        refresh(-1, false, true);
+        table.setOnTouchListener(drag);
+        easy.setOnTouchListener(drag);
+        applyVisibility();
+        refresh(false, true);
     }
 
     void show() {
@@ -125,39 +162,40 @@ final class Overlay {
 
     private void setCollapsed(boolean c) {
         collapsed = c;
-        body.setVisibility(c ? View.GONE : View.VISIBLE);
         collapseBtn.setText(c ? "+" : "–");
+        applyVisibility();
     }
 
-    void refresh(int seen, boolean dark, boolean changed) {
-        if (dark) status.setText("✥ الشاشة سوداء؟");
-        else status.setText("✥ نزل " + tracker.count(Tracker.PLAYED) + " | بيدك " + tracker.count(Tracker.MINE));
+    private void setEasy(boolean e) {
+        easyMode = e;
+        prefs.edit().putBoolean("easy", e).apply();
+        applyVisibility();
+    }
+
+    private void applyVisibility() {
+        table.setVisibility(!collapsed && !easyMode ? View.VISIBLE : View.GONE);
+        easy.setVisibility(!collapsed && easyMode ? View.VISIBLE : View.GONE);
+        modeBtn.setText(easyMode ? "جدول" : "سهل");
+    }
+
+    void refresh(boolean dark, boolean changed) {
+        status.setText(dark ? "✥ الشاشة سوداء؟" : "✥ نزل " + tracker.count(Tracker.PLAYED));
         if (!changed) return;
         for (int s = 0; s < 4; s++) {
-            SpannableStringBuilder sb = new SpannableStringBuilder();
-            int sc = s == 1 || s == 2 ? Color.parseColor("#EF5350") : Color.WHITE;
-            append(sb, Detector.SUITS[s] + " ", sc, true, false);
-            int out = 0;
-            for (int r : ORDER) {
-                int st = tracker.state(s * 13 + r);
-                if (st == Tracker.OUT) out++;
-                String t = Detector.RANKS[r];
-                if (st == Tracker.OUT) append(sb, t, C_OUT, true, false);
-                else if (st == Tracker.MINE) append(sb, t, C_MINE, true, false);
-                else append(sb, t, C_PLAYED, false, true);
-                sb.append(r == 9 ? " " : "  ");
+            int n = 0;
+            for (int i = 0; i < 13; i++) {
+                int r = ORDER[i];
+                boolean played = tracker.state(s * 13 + r) == Tracker.PLAYED;
+                if (played) n++;
+                cells[s][i].setText(played ? Detector.RANKS[r] : "");
             }
-            append(sb, "(" + out + ")", Color.parseColor("#FFCA28"), true, false);
-            rows[s].setText(sb);
+            counts[s].setText(String.valueOf(n));
+            easyCounts[s].setText(String.valueOf(n));
         }
     }
 
-    private static void append(SpannableStringBuilder sb, String t, int color, boolean bold, boolean strike) {
-        int a = sb.length();
-        sb.append(t);
-        sb.setSpan(new ForegroundColorSpan(color), a, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        if (bold) sb.setSpan(new StyleSpan(Typeface.BOLD), a, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        if (strike) sb.setSpan(new StrikethroughSpan(), a, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    private static int suitColor(int s) {
+        return s == 1 || s == 2 ? RED : Color.WHITE;
     }
 
     private TextView label(String s, int sp, int color) {
@@ -166,13 +204,14 @@ final class Overlay {
         t.setTextSize(sp);
         t.setTextColor(color);
         t.setSingleLine(true);
+        t.setIncludeFontPadding(false);
         return t;
     }
 
     private TextView btn(String s, View.OnClickListener l) {
         TextView t = label(s, 16, Color.WHITE);
         t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(dp(9), dp(2), dp(9), dp(2));
+        t.setPadding(dp(8), dp(4), dp(8), dp(4));
         t.setOnClickListener(l);
         return t;
     }
