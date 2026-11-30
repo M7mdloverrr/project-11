@@ -1,0 +1,15 @@
+pluginManagement {
+    repositories {
+        maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+        google()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+        google()
+    }
+}
+rootProject.name = "CardTracker"
+include ":app"
