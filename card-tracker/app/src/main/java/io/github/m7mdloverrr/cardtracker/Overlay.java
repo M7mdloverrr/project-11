@@ -81,10 +81,17 @@ final class Overlay {
             TextView suit = label(Detector.SUITS[s], 15, suitColor(s));
             suit.setGravity(Gravity.CENTER);
             row.addView(suit, new LinearLayout.LayoutParams(dp(16), -2));
-            counts[s] = label("0", 13, COUNT);
+            counts[s] = label("0", 11, COUNT);
             counts[s].setTypeface(Typeface.DEFAULT_BOLD);
             counts[s].setGravity(Gravity.CENTER);
-            row.addView(counts[s], new LinearLayout.LayoutParams(dp(20), -2));
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(Color.argb(60, 255, 202, 40));
+            circle.setStroke(dp(1), COUNT);
+            counts[s].setBackground(circle);
+            LinearLayout.LayoutParams cnt = new LinearLayout.LayoutParams(dp(20), dp(20));
+            cnt.setMargins(dp(2), 0, dp(4), 0);
+            row.addView(counts[s], cnt);
             for (int i = 0; i < 13; i++) {
                 TextView c = label("", 12, suitColor(s));
                 c.setTypeface(Typeface.DEFAULT_BOLD);
