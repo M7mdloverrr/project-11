@@ -21,6 +21,15 @@ public class MainActivity extends Activity {
     private static final int REQ_CAPTURE = 1;
     private Button overlayBtn, startBtn, stopBtn;
     private TextView learnText;
+    private Button teachBtn;
+
+    static Learner learner(android.content.Context c) {
+        return Learner.get(new java.io.File(c.getFilesDir(), "learned.bin"));
+    }
+
+    static Unknowns unknowns(android.content.Context c) {
+        return Unknowns.get(new java.io.File(c.getFilesDir(), "unknown"));
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -57,12 +66,15 @@ public class MainActivity extends Activity {
         root.addView(text("\nالتعلّم\n"
                 + "التطبيق بيتعلّم لحاله شكل الورق على جوالك وبتصير القراءة أدق مع الوقت. "
                 + "القراءة الأساسية ما بتتغيّر، والتعلّم بس بيساعد لما يكون مش متأكد.\n"
-                + "لما يشوف ورقة ومش متأكد منها بيحفظ صورة بالمعرض (Pictures/CardTracker). ابعتلي ياها وبحسّن القراءة بالتحديث الجاي.", 14, Color.parseColor("#CFD8DC")));
+                + "وإذا شاف ورقة وما عرفها بيحفظ صورتها، وإنت بتعلّمه عليها من الزر تحت.", 14, Color.parseColor("#CFD8DC")));
+        teachBtn = button("", v -> startActivity(new Intent(this, TeachActivity.class)));
+        root.addView(teachBtn);
         learnText = text("", 14, Color.parseColor("#FFCA28"));
         root.addView(learnText);
         root.addView(button("مسح التعلّم والبدء من جديد", v -> {
-            new java.io.File(getFilesDir(), CaptureService.LEARN_FILE).delete();
-            CaptureService.clearLearning = true;
+            Learner l = learner(this);
+            l.clear();
+            l.save();
             refresh();
             Toast.makeText(this, "انمسح التعلّم", Toast.LENGTH_SHORT).show();
         }));
@@ -76,7 +88,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        CaptureService.ownScreen = true;
         refresh();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        CaptureService.ownScreen = false;
     }
 
     private void refresh() {
@@ -84,8 +103,9 @@ public class MainActivity extends Activity {
         overlayBtn.setText(ok ? "✓ مسموح بالظهور فوق التطبيقات" : "1) اسمح بالظهور فوق التطبيقات");
         overlayBtn.setEnabled(!ok);
         startBtn.setText(CaptureService.running ? "✓ المراقبة شغالة" : "2) ابدأ المراقبة");
-        int n = Learner.load(new java.io.File(getFilesDir(), CaptureService.LEARN_FILE)).learned();
-        learnText.setText("أشكال تعلّمها لحد هلق: " + n);
+        Learner l = learner(this);
+        learnText.setText("أشكال تعلّمها لحد هلق: " + l.learned() + " (منها " + l.taught() + " إنت علّمته عليها)");
+        teachBtn.setText("علّمني الورق اللي ما عرفته (" + unknowns(this).count() + ")");
     }
 
     private boolean canOverlay() {
