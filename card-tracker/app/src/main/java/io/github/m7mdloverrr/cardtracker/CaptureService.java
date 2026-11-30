@@ -30,7 +30,7 @@ public class CaptureService extends Service {
     static final String EXTRA_CODE = "code", EXTRA_DATA = "data", ACTION_STOP = "stop";
     static volatile boolean running;
     private static final int CAPTURE_W = 720;
-    private static final long INTERVAL_MS = 300;
+    private static final long INTERVAL_MS = 200;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Detector detector = new Detector();
@@ -130,9 +130,9 @@ public class CaptureService extends Service {
             mask = new int[]{(int) (mask[0] * f) - 2, (int) (mask[1] * f) - 2, (int) (mask[2] * f) + 2, (int) (mask[3] * f) + 2};
         }
         List<Detector.Card> cards = detector.detect(px, w, h, mask);
-        boolean changed = tracker.update(cards, h);
+        boolean changed = tracker.update(cards, w, h);
         int seen = cards.size();
-        main.post(() -> { if (overlay != null) overlay.refresh(seen, dark, changed); });
+        main.post(() -> { if (overlay != null) overlay.refresh(dark, changed); });
     }
 
     private Notification notification() {

@@ -5,7 +5,7 @@ import java.util.List;
 
 public class TrackTest {
     public static void main(String[] a) throws Exception {
-        for (String f : new String[]{"s1", "s2", "s3", "s4", "s5", "s6"}) {
+        for (String f : new String[]{"s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"}) {
             int[] px = Train.pixels(ImageIO.read(new File("tools/" + f + ".jpg")), 720);
             int h = px.length / 720;
             Tracker t = new Tracker();
@@ -13,8 +13,7 @@ public class TrackTest {
             long t0 = System.nanoTime();
             List<Detector.Card> c = d.detect(px, 720, h, null);
             long ms = (System.nanoTime() - t0) / 1000000;
-            t.update(c, h);
-            t.update(d.detect(px, 720, h, null), h);
+            for (int k = 0; k < 3; k++) t.update(d.detect(px, 720, h, null), 720, h);
             StringBuilder played = new StringBuilder(), mine = new StringBuilder();
             for (int id = 0; id < 52; id++) {
                 String n = Detector.RANKS[id % 13] + Detector.SUITS[id / 13] + " ";
