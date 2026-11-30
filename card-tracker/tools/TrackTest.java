@@ -20,7 +20,7 @@ public class TrackTest {
                 if (t.state(id) == Tracker.PLAYED) played.append(n);
                 if (t.state(id) == Tracker.MINE) mine.append(n);
             }
-            System.out.println(f + " (" + ms + "ms) PLAYED: " + played + "\n    MINE: " + mine);
+            System.out.println(f + " (" + ms + "ms, unsure " + d.unsure + ") PLAYED: " + played + "\n    MINE: " + mine);
         }
     }
 }
