@@ -10,8 +10,27 @@ android {
         applicationId "io.github.m7mdloverrr.cardtracker"
         minSdk 24
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.1"
+    }
+
+    signingConfigs {
+        release {
+            def ks = System.getenv("CARD_TRACKER_KEYSTORE")
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("CARD_TRACKER_KEY_PASS")
+                keyAlias "cardtracker"
+                keyPassword System.getenv("CARD_TRACKER_KEY_PASS")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (System.getenv("CARD_TRACKER_KEYSTORE")) signingConfig signingConfigs.release
+        }
     }
 
     compileOptions {
