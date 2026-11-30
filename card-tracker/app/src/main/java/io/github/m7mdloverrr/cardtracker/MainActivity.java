@@ -20,6 +20,7 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
     private static final int REQ_CAPTURE = 1;
     private Button overlayBtn, startBtn, stopBtn;
+    private TextView learnText;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -53,6 +54,19 @@ public class MainActivity extends Activity {
         root.addView(stopBtn);
         root.addView(text("\nبعد ما تضغط «ابدأ» اختار «مشاركة الشاشة كاملة» ثم افتح اللعبة.", 14, Color.parseColor("#90A4AE")));
 
+        root.addView(text("\nالتعلّم\n"
+                + "التطبيق بيتعلّم لحاله شكل الورق على جوالك وبتصير القراءة أدق مع الوقت. "
+                + "القراءة الأساسية ما بتتغيّر، والتعلّم بس بيساعد لما يكون مش متأكد.\n"
+                + "لما يشوف ورقة ومش متأكد منها بيحفظ صورة بالمعرض (Pictures/CardTracker). ابعتلي ياها وبحسّن القراءة بالتحديث الجاي.", 14, Color.parseColor("#CFD8DC")));
+        learnText = text("", 14, Color.parseColor("#FFCA28"));
+        root.addView(learnText);
+        root.addView(button("مسح التعلّم والبدء من جديد", v -> {
+            new java.io.File(getFilesDir(), CaptureService.LEARN_FILE).delete();
+            CaptureService.clearLearning = true;
+            refresh();
+            Toast.makeText(this, "انمسح التعلّم", Toast.LENGTH_SHORT).show();
+        }));
+
         ScrollView sv = new ScrollView(this);
         sv.addView(root);
         sv.setBackgroundColor(Color.parseColor("#101418"));
@@ -70,6 +84,8 @@ public class MainActivity extends Activity {
         overlayBtn.setText(ok ? "✓ مسموح بالظهور فوق التطبيقات" : "1) اسمح بالظهور فوق التطبيقات");
         overlayBtn.setEnabled(!ok);
         startBtn.setText(CaptureService.running ? "✓ المراقبة شغالة" : "2) ابدأ المراقبة");
+        int n = Learner.load(new java.io.File(getFilesDir(), CaptureService.LEARN_FILE)).learned();
+        learnText.setText("أشكال تعلّمها لحد هلق: " + n);
     }
 
     private boolean canOverlay() {

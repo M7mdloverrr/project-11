@@ -16,6 +16,8 @@ public final class Detector {
         public final double rankDist, suitDist;
         public final boolean[] rankGrid, suitGrid;
         public final double aspect;
+        /** Built-in template distance and gap to the best other label, used to decide what to learn. */
+        public double builtinRankDist = 1, rankMargin, builtinSuitDist = 1, suitMargin;
 
         Card(int rank, int suit, int x, int y, int h, double rd, double sd, boolean[] rg, boolean[] sg, double aspect) {
             this.rank = rank; this.suit = suit; this.x = x; this.y = y; this.h = h;
@@ -39,6 +41,11 @@ public final class Detector {
     public long[][] rankT = Templates.RANK, suitT = Templates.SUIT;
     public double[] rankA = Templates.RANK_ASPECT;
     public int[] rankL = Templates.RANK_LABEL, suitL = Templates.SUIT_LABEL;
+    /** Device-learned templates; only used when the built-in read is unsure. May be null. */
+    public Learner learner;
+    static final double SURE = 0.12;
+    /** Cards in the last frame that looked like a card but matched no template well enough. */
+    public int unsure;
 
     private byte[] cls = new byte[0];
     private int[] label = new int[0];
@@ -102,6 +109,7 @@ public final class Detector {
         }
 
         List<Card> out = new ArrayList<>();
+        unsure = 0;
         // Each suit candidate S looks for rank glyph(s) R directly above it.
         int m = comps.size();
         Integer[] order = new Integer[m];
@@ -144,23 +152,36 @@ public final class Detector {
             boolean[] rg = grid(ids, gx0, gy0, gx1, gy1, w, RW, RH);
             boolean[] sg = grid(new int[]{compIds.get(si)}, s.x0, s.y0, s.x1, s.y1, w, SW, SH);
             double aspect = (gx1 - gx0 + 1) / (double) (gy1 - gy0 + 1);
-            int rank = -1, suit = -1; double rd = 1, sd = 1;
+            int rank = -1, suit = -1; double rd = 1, sd = 1, rd2 = 1, sd2 = 1;
             for (int t = 0; t < rankT.length; t++) {
                 double d = dist(rg, rankT[t]) + 0.35 * Math.abs(Math.log(aspect / rankA[t]));
-                if (d < rd) { rd = d; rank = rankL[t]; }
+                if (d < rd) { if (rankL[t] != rank) rd2 = rd; rd = d; rank = rankL[t]; }
+                else if (rankL[t] != rank && d < rd2) rd2 = d;
             }
+            boolean red = s.color == RED;
             for (int t = 0; t < suitT.length; t++) {
                 int lab = suitL[t];
-                boolean red = lab == 1 || lab == 2;
-                if (red != (s.color == RED)) continue;
+                if ((lab == 1 || lab == 2) != red) continue;
                 double d = dist(sg, suitT[t]);
-                if (d < sd) { sd = d; suit = lab; }
+                if (d < sd) { if (lab != suit) sd2 = sd; sd = d; suit = lab; }
+                else if (lab != suit && d < sd2) sd2 = d;
             }
-            if (rankT.length > 0 && rd > 0.22) continue;
-            if (suitT.length > 0 && sd > 0.25) continue;
+            double brd = rd, bsd = sd;
+            if (learner != null) {
+                double[] lr = learner.match(rg, aspect, true, red), ls = learner.match(sg, 1, false, red);
+                if (rd > SURE && lr[0] < rd) { rd = lr[0]; rank = (int) lr[1]; }
+                if (sd > SURE && ls[0] < sd) { sd = ls[0]; suit = (int) ls[1]; }
+            }
+            if ((rankT.length > 0 && rd > 0.22) || (suitT.length > 0 && sd > 0.25)) {
+                if (rd <= 0.32 && sd <= 0.35) unsure++;
+                continue;
+            }
             s.used = true;
             for (int g : group) comps.get(g).used = true;
-            out.add(new Card(rank, suit, (gx0 + gx1) / 2, (gy0 + gy1) / 2, gy1 - gy0 + 1, rd, sd, rg, sg, aspect));
+            Card card = new Card(rank, suit, (gx0 + gx1) / 2, (gy0 + gy1) / 2, gy1 - gy0 + 1, rd, sd, rg, sg, aspect);
+            card.builtinRankDist = brd; card.rankMargin = rd2 - brd;
+            card.builtinSuitDist = bsd; card.suitMargin = sd2 - bsd;
+            out.add(card);
         }
         return out;
     }
@@ -211,7 +232,7 @@ public final class Detector {
         return g;
     }
 
-    private static double dist(boolean[] a, long[] t) {
+    static double dist(boolean[] a, long[] t) {
         int diff = 0;
         for (int i = 0; i < a.length; i++) {
             boolean b = ((t[i >> 6] >>> (i & 63)) & 1L) != 0;

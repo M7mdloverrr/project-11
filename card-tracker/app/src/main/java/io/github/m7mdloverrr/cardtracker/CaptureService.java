@@ -5,8 +5,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
@@ -20,21 +22,31 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.util.DisplayMetrics;
 import android.view.WindowManager;
 
+import java.io.File;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.List;
 
 public class CaptureService extends Service {
     static final String EXTRA_CODE = "code", EXTRA_DATA = "data", ACTION_STOP = "stop";
-    static volatile boolean running;
+    static volatile boolean running, clearLearning;
+    static final String LEARN_FILE = "learned.bin";
+    private static final long SAVE_MS = 10_000, SHOT_MS = 60_000;
+    private static final int MAX_SHOTS = 5;
     private static final int CAPTURE_W = 720;
     private static final long INTERVAL_MS = 200;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Detector detector = new Detector();
     private final Tracker tracker = new Tracker();
+    private Learner learner;
+    private File learnFile;
+    private long lastSave, lastShot;
+    private int shots;
     private MediaProjection projection;
     private VirtualDisplay display;
     private ImageReader reader;
@@ -77,6 +89,10 @@ public class CaptureService extends Service {
         capW = Math.min(CAPTURE_W, dm.widthPixels);
         capH = Math.round(dm.heightPixels * capW / (float) dm.widthPixels);
         px = new int[capW * capH];
+
+        learnFile = new File(getFilesDir(), LEARN_FILE);
+        learner = Learner.load(learnFile);
+        detector.learner = learner;
 
         thread = new HandlerThread("cards");
         thread.start();
@@ -131,8 +147,38 @@ public class CaptureService extends Service {
         }
         List<Detector.Card> cards = detector.detect(px, w, h, mask);
         boolean changed = tracker.update(cards, w, h);
-        int seen = cards.size();
+        learn(cards, px, w, h);
         main.post(() -> { if (overlay != null) overlay.refresh(dark, changed); });
+    }
+
+    private void learn(List<Detector.Card> cards, int[] px, int w, int h) {
+        if (clearLearning) { clearLearning = false; learner.clear(); }
+        for (Detector.Card c : cards) learner.observe(c);
+        long now = SystemClock.uptimeMillis();
+        if (learner.dirty() && now - lastSave > SAVE_MS) { lastSave = now; learner.save(learnFile); }
+        if (detector.unsure > 0 && shots < MAX_SHOTS && now - lastShot > SHOT_MS && Build.VERSION.SDK_INT >= 29) {
+            lastShot = now;
+            shots++;
+            saveShot(px, w, h);
+        }
+    }
+
+    /** Keeps a frame the reader was unsure about in Pictures/CardTracker so it can be used to retrain. */
+    private void saveShot(int[] px, int w, int h) {
+        try {
+            Bitmap bmp = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.Images.Media.DISPLAY_NAME, "unsure_" + System.currentTimeMillis() + ".jpg");
+            v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+            v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/CardTracker");
+            android.net.Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+            if (uri == null) return;
+            try (OutputStream o = getContentResolver().openOutputStream(uri)) {
+                bmp.compress(Bitmap.CompressFormat.JPEG, 92, o);
+            }
+            bmp.recycle();
+        } catch (Exception ignored) {
+        }
     }
 
     private Notification notification() {
@@ -164,6 +210,7 @@ public class CaptureService extends Service {
         if (reader != null) reader.close();
         if (projection != null) projection.stop();
         if (thread != null) thread.quitSafely();
+        if (learner != null && learner.dirty()) learner.save(learnFile);
         projection = null;
         super.onDestroy();
     }
