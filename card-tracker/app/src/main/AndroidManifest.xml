@@ -23,6 +23,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".TeachActivity"
+            android:exported="false"
+            android:label="علّمني" />
+
         <service
             android:name=".CaptureService"
             android:exported="false"

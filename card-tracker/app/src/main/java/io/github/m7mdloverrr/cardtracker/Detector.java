@@ -44,8 +44,16 @@ public final class Detector {
     /** Device-learned templates; only used when the built-in read is unsure. May be null. */
     public Learner learner;
     static final double SURE = 0.12;
-    /** Cards in the last frame that looked like a card but matched no template well enough. */
-    public int unsure;
+    /** A glyph pair in the last frame that looked like a card corner but matched no template well enough. */
+    public static final class Unknown {
+        public final boolean[] rankGrid, suitGrid; public final double aspect; public final boolean red;
+        public final int x0, y0, x1, y1;
+        Unknown(boolean[] rg, boolean[] sg, double a, boolean red, int x0, int y0, int x1, int y1) {
+            rankGrid = rg; suitGrid = sg; aspect = a; this.red = red; this.x0 = x0; this.y0 = y0; this.x1 = x1; this.y1 = y1;
+        }
+    }
+
+    public final List<Unknown> unknowns = new ArrayList<>();
 
     private byte[] cls = new byte[0];
     private int[] label = new int[0];
@@ -109,7 +117,7 @@ public final class Detector {
         }
 
         List<Card> out = new ArrayList<>();
-        unsure = 0;
+        unknowns.clear();
         // Each suit candidate S looks for rank glyph(s) R directly above it.
         int m = comps.size();
         Integer[] order = new Integer[m];
@@ -173,7 +181,8 @@ public final class Detector {
                 if (sd > SURE && ls[0] < sd) { sd = ls[0]; suit = (int) ls[1]; }
             }
             if ((rankT.length > 0 && rd > 0.22) || (suitT.length > 0 && sd > 0.25)) {
-                if (rd <= 0.32 && sd <= 0.35) unsure++;
+                if (rd <= 0.40 && sd <= 0.40)
+                    unknowns.add(new Unknown(rg, sg, aspect, red, Math.min(gx0, s.x0), gy0, Math.max(gx1, s.x1), s.y1));
                 continue;
             }
             s.used = true;
