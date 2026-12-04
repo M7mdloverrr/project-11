@@ -8,6 +8,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -33,6 +34,8 @@ import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbAdjustment
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.VideoEncoderSettings
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
@@ -52,6 +55,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
+import kotlin.math.max
 import kotlin.math.min
 
 class Background(val id: String, val nameAr: String, val thumb: Int, val credit: String) {
@@ -95,7 +99,11 @@ class VerseRenderer(context: Context, val cfg: StudioStyle, private val surahNam
 
     fun render(w: Int, h: Int, ayah: Ayah): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
+        draw(Canvas(bmp), w, h, ayah)
+        return bmp
+    }
+
+    fun draw(canvas: Canvas, w: Int, h: Int, ayah: Ayah) {
         val unit = min(w, h) / 1080f
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = this@VerseRenderer.typeface
@@ -134,7 +142,6 @@ class VerseRenderer(context: Context, val cfg: StudioStyle, private val surahNam
         }
         val capY = if (cfg.position == 2) top - 36f * unit else top + layout.height + 64f * unit
         canvas.drawText(TR("$surahName • الآية ${ayah.number.ar()} • $reciterName", "$surahName • Vers ${ayah.number.ar()} • $reciterName"), w / 2f, capY, cap)
-        return bmp
     }
 }
 
@@ -299,6 +306,95 @@ fun startExport(
     val transformer = Transformer.Builder(ctx)
         .setVideoMimeType(MimeTypes.VIDEO_H264)
         .setAudioMimeType(MimeTypes.AUDIO_AAC)
+        .addListener(object : Transformer.Listener {
+            override fun onCompleted(composition: Composition, exportResult: ExportResult) = onDone()
+            override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) = onError(exportException)
+        })
+        .build()
+    transformer.start(composition, out.path)
+    return transformer
+}
+
+/** One still frame from the background video, scaled to fit inside [box]x[box]; no video decoder stays open. */
+private fun backgroundFrame(ctx: Context, uri: Uri, box: Int): Bitmap? {
+    val mmr = MediaMetadataRetriever()
+    return try {
+        if (uri.scheme == "asset") ctx.assets.openFd(uri.path!!.trimStart('/')).use { mmr.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
+        else mmr.setDataSource(ctx, uri)
+        mmr.getScaledFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, box, box)
+    } catch (e: Exception) {
+        null
+    } finally {
+        mmr.release()
+    }
+}
+
+/**
+ * Low-memory export for weak phones: one still picture per verse (background frame + dim + text)
+ * at a low frame rate, so no background video is decoded and no GL overlay runs.
+ */
+@OptIn(UnstableApi::class)
+suspend fun startSafeExport(
+    ctx: Context,
+    clips: List<VerseClip>,
+    background: Uri,
+    width: Int,
+    height: Int,
+    renderer: VerseRenderer,
+    out: File,
+    onDone: () -> Unit,
+    onError: (ExportException) -> Unit,
+): Transformer {
+    val images = withContext(Dispatchers.Default) {
+        val dir = File(out.parentFile, "frames").apply { deleteRecursively(); mkdirs() }
+        val bg = backgroundFrame(ctx, background, max(width, height))
+        val frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(frame)
+        val bgPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        try {
+            clips.mapIndexed { i, c ->
+                coroutineContext.ensureActive()
+                canvas.drawColor(android.graphics.Color.BLACK)
+                bg?.let { b ->
+                    val s = max(width / b.width.toFloat(), height / b.height.toFloat())
+                    val dw = b.width * s
+                    val dh = b.height * s
+                    canvas.drawBitmap(b, null, RectF((width - dw) / 2f, (height - dh) / 2f, (width + dw) / 2f, (height + dh) / 2f), bgPaint)
+                }
+                canvas.drawColor(android.graphics.Color.argb((renderer.cfg.dim * 255).toInt(), 0, 0, 0))
+                renderer.draw(canvas, width, height, c.ayah)
+                val f = File(dir, "$i.jpg")
+                f.outputStream().use { frame.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                EditedMediaItem.Builder(
+                    MediaItem.Builder().setUri(Uri.fromFile(f)).setMimeType(MimeTypes.IMAGE_JPEG)
+                        .setImageDurationMs(c.durationUs / 1000).build(),
+                ).setFrameRate(10).build()
+            }
+        } finally {
+            bg?.recycle()
+            frame.recycle()
+        }
+    }
+    val audio = clips.map { c ->
+        EditedMediaItem.Builder(
+            MediaItem.Builder().setUri(Uri.fromFile(c.file))
+                .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setEndPositionUs(c.durationUs).build())
+                .build(),
+        ).build()
+    }
+    val composition = Composition.Builder(
+        EditedMediaItemSequence.Builder(audio).build(),
+        EditedMediaItemSequence.Builder(images).build(),
+    ).build()
+    val transformer = Transformer.Builder(ctx)
+        .setVideoMimeType(MimeTypes.VIDEO_H264)
+        .setAudioMimeType(MimeTypes.AUDIO_AAC)
+        .setEncoderFactory(
+            DefaultEncoderFactory.Builder(ctx)
+                .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(1_500_000).build())
+                .setEnableFallback(true)
+                .build(),
+        )
         .addListener(object : Transformer.Listener {
             override fun onCompleted(composition: Composition, exportResult: ExportResult) = onDone()
             override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) = onError(exportException)

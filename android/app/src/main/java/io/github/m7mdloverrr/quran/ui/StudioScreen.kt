@@ -144,7 +144,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun export(q: Quran) {
+    fun export(q: Quran, safe: Boolean = false) {
         cancel(silent = true)
         result = null
         job = viewModelScope.launch {
@@ -152,36 +152,40 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val c = clips(q)
                 val s = q.surah(surah)
-                val (w, h) = aspect.size(if (hd) 1080 else 720)
+                val (w, h) = aspect.size(if (hd && !safe) 1080 else 720)
                 outDir.mkdirs()
                 val out = File(outDir, "quran_${System.currentTimeMillis()}.mp4")
                 val renderer = VerseRenderer(getApplication(), style, s.title, reciter!!.label)
                 status = TR("جارٍ إنشاء الفيديو…", "Video wird erstellt…")
                 exporting = true
                 progress = 0f
-                transformer = startExport(getApplication(), c, custom ?: Backgrounds[bgIndex].uri, w, h, renderer, out,
-                    onDone = {
-                        transformer = null
-                        viewModelScope.launch {
-                            try {
-                                val name = "Quran_${s.number}_${from}-${to}_${System.currentTimeMillis() / 1000}.mp4"
-                                result = withContext(Dispatchers.IO) { saveToGallery(getApplication(), out, name) }
-                                status = TR("تم حفظ الفيديو في المعرض (Movies/Quran)", "Video in der Galerie gespeichert (Movies/Quran)")
-                            } catch (e: Exception) {
-                                status = TR("تعذّر حفظ الفيديو: ${e.message}", "Video konnte nicht gespeichert werden: ${e.message}")
-                            } finally {
-                                out.delete()
-                                finish()
-                            }
+                stopPreview()
+                bgPlayer.stop()
+                val bgUri = custom ?: Backgrounds[bgIndex].uri
+                val onDone: () -> Unit = {
+                    transformer = null
+                    viewModelScope.launch {
+                        try {
+                            val name = "Quran_${s.number}_${from}-${to}_${System.currentTimeMillis() / 1000}.mp4"
+                            result = withContext(Dispatchers.IO) { saveToGallery(getApplication(), out, name) }
+                            status = TR("تم حفظ الفيديو في المعرض (Movies/Quran)", "Video in der Galerie gespeichert (Movies/Quran)")
+                        } catch (e: Exception) {
+                            status = TR("تعذّر حفظ الفيديو: ${e.message}", "Video konnte nicht gespeichert werden: ${e.message}")
+                        } finally {
+                            out.delete()
+                            finish()
                         }
-                    },
-                    onError = {
-                        transformer = null
-                        out.delete()
-                        status = TR("تعذّر التصدير (${it.errorCodeName}). أعد المحاولة.", "Export fehlgeschlagen (${it.errorCodeName}). Bitte erneut versuchen.")
-                        finish()
-                    },
-                )
+                    }
+                }
+                val onError: (androidx.media3.transformer.ExportException) -> Unit = {
+                    transformer = null
+                    out.delete()
+                    status = if (safe) TR("تعذّر التصدير (${it.errorCodeName}). أعد المحاولة.", "Export fehlgeschlagen (${it.errorCodeName}). Bitte erneut versuchen.")
+                    else TR("تعذّر التصدير (${it.errorCodeName}). جرّب «تصدير آمن».", "Export fehlgeschlagen (${it.errorCodeName}). Versuche „Sicherer Export“.")
+                    finish()
+                }
+                transformer = if (safe) startSafeExport(getApplication(), c, bgUri, w, h, renderer, out, onDone, onError)
+                else startExport(getApplication(), c, bgUri, w, h, renderer, out, onDone, onError)
                 val holder = ProgressHolder()
                 while (transformer != null) {
                     if (transformer?.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) progress = holder.progress / 100f
@@ -192,6 +196,11 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 status = errorText(e)
                 finish()
+            } catch (e: OutOfMemoryError) {
+                transformer?.cancel()
+                transformer = null
+                status = TR("الذاكرة غير كافية. جرّب «تصدير آمن».", "Nicht genug Speicher. Versuche „Sicherer Export“.")
+                finish()
             }
         }
     }
@@ -200,6 +209,8 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
         busy = false
         exporting = false
         progress = -1f
+        File(outDir, "frames").deleteRecursively()
+        if (bgPlayer.playbackState == Player.STATE_IDLE) { bgPlayer.prepare(); bgPlayer.play() }
     }
 
     fun cancel(silent: Boolean = false) {
@@ -282,6 +293,10 @@ fun StudioScreen(app: AppViewModel, back: () -> Unit) {
                     OutlinedButton({ vm.preview(q) }, Modifier.weight(1f), enabled = !vm.busy) { Icon(Icons.Rounded.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text(TR("معاينة", "Vorschau")) }
                 }
                 Button({ vm.export(q) }, Modifier.weight(1f), enabled = !vm.busy) { Icon(Icons.Rounded.Movie, null); Spacer(Modifier.width(6.dp)); Text(TR("تصدير MP4", "MP4 exportieren")) }
+            }
+            OutlinedButton({ vm.export(q, safe = true) }, Modifier.fillMaxWidth(), enabled = !vm.busy) {
+                Icon(Icons.Rounded.Movie, null); Spacer(Modifier.width(6.dp))
+                Text(TR("تصدير آمن (للجوالات الضعيفة)", "Sicherer Export (für schwache Handys)"))
             }
             if (vm.busy || vm.status != null) {
                 Card(Modifier.fillMaxWidth()) {
