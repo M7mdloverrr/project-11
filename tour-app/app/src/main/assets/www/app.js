@@ -196,12 +196,13 @@ function renderPlanner() {
     const found = hasCoord(s) ? '<div class="sfound">' + esc(s.found || '') + (s.status === 'done' ? ' · done' : s.status === 'skipped' ? ' · skipped' : '') + '</div>'
       : s.failed ? '<div class="sfound warn">Not found – tap Edit → Set on map</div>' : '<div class="sfound">Location will be looked up</div>';
     li.innerHTML = '<div class="num">' + (i + 1) + '</div><div class="sbody"><div class="saddr">' + esc(s.address) + '</div>' + found +
-      (s.note ? '<div class="snote">' + esc(s.note) + '</div>' : '') + '</div>' +
+      (s.note ? '<div class="snote" dir="auto">' + esc(s.note) + '</div>' : '') + '</div>' +
       '<div class="sbtns"><button data-a="edit">Edit</button><button data-a="up">&#9650;</button><button data-a="down">&#9660;</button></div>';
     li.querySelectorAll('button').forEach(b => b.onclick = () => stopAction(b.dataset.a, i));
     ul.appendChild(li);
   });
   const pend = S.stops.filter(s => s.status !== 'done' && s.status !== 'skipped').length;
+  $('tourName').textContent = S.tourName || ''; $('tourName').classList.toggle('hidden', !S.tourName || !S.stops.length);
   $('summary').textContent = S.stops.length ? S.stops.length + ' stops · ' + pend + ' to go' + (S.estimate ? ' · approx. ' + fmtTime(S.estimate) + ' driving' : '') : '';
   const a = S.active != null && S.stops[S.active] && pend > 0;
   $('resume').classList.toggle('hidden', !a);
@@ -264,8 +265,8 @@ function settingsDlg() {
     '<div class="hint">Maps &copy; OpenStreetMap contributors, OpenFreeMap. Routes by OSRM. Addresses by Photon/Nominatim.</div>',
     [{ t: 'Close' }, { t: 'Save', c: 'primary', f: () => { st.mode = $('fMode').value; st.radius = Math.max(10, Math.min(300, +$('fRad').value || 40)); S.estimate = null; save(); renderPlanner(); } }]);
   $('fMode').value = st.mode;
-  $('fReset').onclick = () => { S.stops.forEach(s => s.status = undefined); S.active = null; save(); closeDialog(); renderPlanner(); };
-  $('fClear').onclick = () => { if (confirm('Delete ALL stops?')) { S.stops = []; S.active = null; save(); closeDialog(); renderPlanner(); } };
+  $('fReset').onclick = () => { S.stops.forEach(s => s.status = s.schedule && !activeToday(s.schedule) ? 'skipped' : undefined); S.active = null; save(); closeDialog(); renderPlanner(); };
+  $('fClear').onclick = () => { if (confirm('Delete ALL stops?')) { S.stops = []; S.active = null; S.tourName = ''; save(); closeDialog(); renderPlanner(); } };
 }
 function pinEl(n, cls) { const e = document.createElement('div'); e.className = 'pin ' + (cls || ''); e.textContent = n; return e; }
 function newMap(el, opts) {
@@ -559,6 +560,68 @@ function simStart() {
 }
 function simStop() { clearInterval(simT); simT = null; }
 
+// ---------- import ----------
+function activeToday(sc, d) {
+  if (!sc || (!sc.from && !sc.to)) return true;
+  d = d || new Date();
+  const pad = n => String(n).padStart(2, '0');
+  const md = pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  const ymd = d.getFullYear() + '-' + md;
+  const f = sc.from || '', t = sc.to || '';
+  if (f.length === 10 || t.length === 10) return (!f || ymd >= f) && (!t || ymd <= t);
+  if (f && t && f > t) return md >= f || md <= t;
+  return (!f || md >= f) && (!t || md <= t);
+}
+function hm(min) { return Math.floor(min / 60) + ':' + String(min % 60).padStart(2, '0'); }
+function smarttourStops(t) {
+  return t.stops.slice().sort((a, b) => (a.position || 0) - (b.position || 0)).map(s => {
+    const addr = [[s.street, s.houseNo].filter(Boolean).join(' '), [s.postal || t.defaultPostal, s.city || t.defaultCity].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+    const lines = [];
+    if (s.workArea || s.description) lines.push(s.workArea || s.description);
+    if (s.measure) lines.push(s.measure + ' ' + (s.unit === 'm2' ? 'm²' : s.unit || ''));
+    if (s.notes) lines.push('⚠ ' + s.notes);
+    const st = { id: S.nextId++, address: addr, note: lines.join('\n') };
+    if (typeof s.lat === 'number' && typeof s.lon === 'number') { st.lat = s.lat; st.lon = s.lon; st.found = 'From tour file'; }
+    if (s.schedule) {
+      st.schedule = s.schedule;
+      if (!activeToday(s.schedule)) { st.status = 'skipped'; st.note = 'NOT ACTIVE TODAY\n' + st.note; }
+    }
+    return st;
+  });
+}
+function applyImport(stops, name, info) {
+  S.stops = stops; S.active = null; S.estimate = null; S.tourName = name || ''; S.tourInfo = info || '';
+  save(); renderPlanner();
+  const off = stops.filter(s => s.status === 'skipped').length;
+  toast('Loaded ' + stops.length + ' stops' + (off ? ' (' + off + ' not active today)' : ''), 4000);
+  if (stops.some(s => !hasCoord(s))) geocodeMissing();
+}
+function importText(text) {
+  text = (text || '').replace(/^\uFEFF/, '').trim();
+  if (!text) return;
+  let d = null;
+  try { d = JSON.parse(text); } catch (e) {}
+  const go = (stops, name, info) => {
+    if (S.stops.length && !confirm('Replace your current ' + S.stops.length + ' stops with "' + (name || 'imported list') + '"?')) return;
+    applyImport(stops, name, info);
+  };
+  if (d && Array.isArray(d.tours)) {
+    const tours = d.tours.filter(t => t.stops && t.stops.length);
+    if (!tours.length) return toast('No stops in this file');
+    if (tours.length === 1) return go(smarttourStops(tours[0]), tours[0].name, tours[0].instructions);
+    dialog('Choose tour', '<div class="hint">This file has ' + tours.length + ' tours.</div>',
+      tours.map(t => ({ t: (t.name || 'Tour ' + t.routeNumber) + ' (' + t.stops.length + ')', c: 'primary', f: () => { setTimeout(() => go(smarttourStops(t), t.name, t.instructions), 0); } })).concat([{ t: 'Cancel' }]));
+    return;
+  }
+  if (d) return toast('Unknown file format');
+  const stops = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => { const k = l.indexOf('|'); return { id: S.nextId++, address: (k >= 0 ? l.slice(0, k) : l).trim(), note: k >= 0 ? l.slice(k + 1).trim() : '' }; }).filter(s => s.address);
+  if (stops.length) go(stops, 'Imported list');
+}
+window.importText = importText;
+$('btnImport').onclick = () => { $('fileIn').value = ''; $('fileIn').click(); };
+$('fileIn').onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => importText(r.result); r.readAsText(f); };
+$('btnBundled').onclick = async () => { try { importText(await (await fetch('tours/tour2-rendsburg.smarttour')).text()); } catch (e) { toast('Could not load tour'); } };
+
 // ---------- wiring ----------
 $('btnAdd').onclick = () => editStop(null);
 $('btnPaste').onclick = pasteList;
@@ -574,4 +637,5 @@ window.onBack = () => {
   return false;
 };
 renderPlanner();
+if (window.Android && Android.takeImport) { const t = Android.takeImport(); if (t) setTimeout(() => importText(t), 300); }
 if (S.stops.some(s => !hasCoord(s) && !s.failed)) geocodeMissing();
