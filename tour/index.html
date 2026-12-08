@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#1565c0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Tour Nav">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Tour Navigator</title>
+<link rel="stylesheet" href="lib/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- LOGIN -->
+<section id="login" class="screen">
+  <div class="loginbox">
+    <div class="logo"><img src="icon-192.png" alt=""></div>
+    <h1>Tour Navigator</h1>
+    <div id="loginBody"></div>
+  </div>
+</section>
+
+<!-- HOME: tours -->
+<section id="home" class="screen">
+  <header class="bar">
+    <h1>Tours</h1>
+    <div class="barbtns">
+      <button id="btnHistory" class="barbtn">History</button>
+      <button id="btnMenu" class="icon" aria-label="Menu">&#9776;</button>
+    </div>
+  </header>
+  <div id="whoami" class="whoami"></div>
+  <div class="tools admin-only">
+    <button id="btnNewTour">+ New tour</button>
+    <button id="btnImportTour">Import (file / PDF)</button>
+  </div>
+  <ul id="tours" class="list"></ul>
+  <div id="homeEmpty" class="empty hidden">No tours yet.<br><span class="admin-only">Create a tour or import a .smarttour / PDF file.<br><br><button id="btnBundled" class="primary">Load Tour 2 Rendsburg (45 stops)</button></span><span class="worker-only">Ask your admin to add tours on this phone.</span></div>
+</section>
+
+<!-- PLANNER: one tour -->
+<section id="planner" class="screen">
+  <header class="bar">
+    <button id="btnBackHome" class="icon" aria-label="Back">&#8592;</button>
+    <h1 id="tourTitle" class="grow"></h1>
+    <button id="btnTourMenu" class="icon admin-only" aria-label="Tour menu">&#8942;</button>
+  </header>
+  <div id="resume" class="resume hidden">
+    <div id="resumeInfo" class="grow"></div>
+    <div class="resbtns"><button id="btnNewDay" class="hidden">New day</button><button id="btnResume" class="primary">Continue</button></div>
+  </div>
+  <div class="tools">
+    <button id="btnAdd" class="admin-only">+ Stop</button>
+    <button id="btnPaste" class="admin-only">Paste</button>
+    <button id="btnImport" class="admin-only">Import</button>
+    <button id="btnMapToggle">Map</button>
+  </div>
+  <div id="planWrap" class="planwrap hidden"><div id="planMap" class="planmap"></div><button id="btnPlanSat" class="mapbtn">Satellite</button></div>
+  <div id="summary" class="summary"></div>
+  <ol id="stops" class="list stops"></ol>
+  <div id="empty" class="empty hidden">No stops yet.<br><span class="admin-only">Tap <b>+ Stop</b>, <b>Paste</b> or <b>Import</b>.</span></div>
+  <footer class="actions">
+    <button id="btnOptimize">Sort: nearest first</button>
+    <button id="btnStart" class="primary">Start tour</button>
+  </footer>
+</section>
+
+<!-- STOP PAGE -->
+<section id="stopPage" class="screen">
+  <header class="bar">
+    <button id="btnBackPlanner" class="icon" aria-label="Back">&#8592;</button>
+    <h1 id="stopTitle" class="grow"></h1>
+  </header>
+  <div id="stopBody" class="page"></div>
+</section>
+
+<!-- WORKERS -->
+<section id="workers" class="screen">
+  <header class="bar">
+    <button class="icon backhome" aria-label="Back">&#8592;</button>
+    <h1 class="grow">Workers</h1>
+  </header>
+  <div class="tools"><button id="btnAddWorker" class="primary">+ Add worker</button></div>
+  <ul id="userList" class="list"></ul>
+  <div class="hint pad">Accounts and passwords are stored only on this phone. No server is used.</div>
+</section>
+
+<!-- HISTORY -->
+<section id="history" class="screen">
+  <header class="bar">
+    <button class="icon backhome" aria-label="Back">&#8592;</button>
+    <h1 class="grow">History &amp; photos</h1>
+  </header>
+  <div class="filters">
+    <input id="hSearch" placeholder="Search address, tour, worker…">
+    <div class="frow"><label>From <input id="hFrom" type="date"></label><label>To <input id="hTo" type="date"></label></div>
+    <label class="chk"><input id="hPhotos" type="checkbox"> Only with photos</label>
+  </div>
+  <div class="tablewrap"><table class="htable"><thead><tr><th>Date</th><th>Stop</th><th>Worker</th><th>Photos</th></tr></thead><tbody id="hRows"></tbody></table></div>
+  <div id="hEmpty" class="empty hidden">Nothing found.</div>
+</section>
+
+<!-- NAVIGATION -->
+<section id="nav" class="screen">
+  <div id="navMap" class="navmap"></div>
+  <div id="banner" class="banner">
+    <div id="bArrow" class="barrow"></div>
+    <div class="btext">
+      <div id="bDist" class="bdist"></div>
+      <div id="bInstr" class="binstr">Getting your location…</div>
+    </div>
+  </div>
+  <div id="bThen" class="bthen hidden"></div>
+  <div class="mapbtns">
+    <button id="btnSat" class="mapbtn">Satellite</button>
+  </div>
+  <button id="btnRecenter" class="fab hidden">&#10148; Recenter</button>
+  <div id="sheet" class="sheet">
+    <div id="sheetPeek" class="peek">
+      <div class="grab"></div>
+      <div class="ncstop" id="ncStop"></div>
+      <div class="ncaddr" id="ncAddr"></div>
+      <div class="ncmeta" id="ncMeta"></div>
+      <div id="ncWhen" class="when hidden"></div>
+      <div id="ncNote" class="note clamp" dir="auto"></div>
+      <div class="ncbtns">
+        <button id="btnEnd">End</button>
+        <button id="btnSkip">Skip</button>
+        <button id="btnNavPhoto">Photo</button>
+        <button id="btnHere">I'm here</button>
+      </div>
+    </div>
+    <div id="sheetBody" class="sheetbody">
+      <div class="sheettitle">All stops <span class="hint">– tap one to go there now</span></div>
+      <ol id="navList" class="list navlist"></ol>
+    </div>
+  </div>
+  <div id="arrive" class="arrive hidden">
+    <div class="arrbox">
+      <div class="arrtitle">&#10003; Arrived</div>
+      <div class="ncstop" id="arStop"></div>
+      <div class="ncaddr" id="arAddr"></div>
+      <div id="arWhen" class="when hidden"></div>
+      <div id="arNote" class="note big" dir="auto"></div>
+      <button id="btnArPhoto">Take photo <span id="arPhotos"></span></button>
+      <button id="btnNext" class="primary huge">Next stop &#9654;</button>
+      <button id="btnStay" class="link">Back to map</button>
+    </div>
+  </div>
+</section>
+
+<!-- OVERLAYS -->
+<div id="dlg" class="dlg hidden">
+  <div class="dlgbox">
+    <h2 id="dlgTitle"></h2>
+    <div id="dlgBody"></div>
+    <div class="dlgbtns" id="dlgBtns"></div>
+  </div>
+</div>
+<div id="picker" class="picker hidden">
+  <div id="pickMap" class="pickmap"></div>
+  <button id="btnPickSat" class="mapbtn pickSat">Satellite</button>
+  <div class="pickbar">
+    <div id="pickInfo">Tap the map to place the stop</div>
+    <div class="dlgbtns"><button id="pickCancel">Cancel</button><button id="pickOk" class="primary">Save</button></div>
+  </div>
+</div>
+<div id="viewer" class="viewer hidden">
+  <img id="vImg" alt="">
+  <div class="vbar">
+    <div id="vInfo" class="vinfo"></div>
+    <div class="dlgbtns"><button id="vDel" class="danger admin-only">Delete</button><button id="vShare">Share / Save</button><button id="vClose" class="primary">Close</button></div>
+  </div>
+</div>
+<input id="fileIn" type="file" class="hidden" accept=".smarttour,.json,.txt,.csv,.pdf,.xlsx,.xls,.ods,application/pdf,application/json,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">
+<input id="photoIn" type="file" class="hidden" accept="image/*" multiple>
+<div id="toast" class="toast hidden"></div>
+<div id="busy" class="busy hidden"><div class="busybox"><div class="spin"></div><div id="busyText">Working…</div></div></div>
+
+<script src="lib/maplibre-gl.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
