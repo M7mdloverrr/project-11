@@ -51,7 +51,9 @@ function bearing(a, b) {
   const x = Math.cos(rad(a[1])) * Math.sin(rad(b[1])) - Math.sin(rad(a[1])) * Math.cos(rad(b[1])) * Math.cos(rad(b[0] - a[0]));
   return (deg(Math.atan2(y, x)) + 360) % 360;
 }
-function fmtDist(m) {
+const fmtDist = m => '\u2066' + fmtDist0(m) + '\u2069';
+const bidi = x => String(x || '').replace(/\d[\d.,]*\s?(?:km|qm|m²|m2|m|cm|kg|l)(?![a-zA-Zäöü])/g, w => '\u2066' + w + '\u2069');
+function fmtDist0(m) {
   if (m >= 10000) return Math.round(m / 1000) + ' km';
   if (m >= 1000) return (m / 1000).toFixed(1) + ' km';
   if (m >= 300) return Math.round(m / 50) * 50 + ' m';
@@ -444,6 +446,40 @@ async function osrm(kind, coords, params) {
   }
   throw err;
 }
+// open path from node 0 visiting all nodes; nearest neighbour, then 2-opt + or-opt with random restarts
+function tspOrder(C) {
+  const n = C.length, cost = p => { let c = 0; for (let i = 1; i < p.length; i++) c += C[p[i - 1]][p[i]]; return c; };
+  const left = new Set(); for (let i = 1; i < n; i++) left.add(i);
+  let path = [0];
+  while (left.size) { const last = path[path.length - 1]; let best = -1, bd = Infinity; for (const i of left) if (C[last][i] < bd) { bd = C[last][i]; best = i; } path.push(best); left.delete(best); }
+  const improve = p => {
+    let c = cost(p), imp = true, guard = 0;
+    while (imp && guard++ < 100) {
+      imp = false;
+      for (let i = 1; i < n - 1; i++) for (let k = i + 1; k < n; k++) {
+        const q = p.slice(0, i).concat(p.slice(i, k + 1).reverse(), p.slice(k + 1)), qc = cost(q);
+        if (qc < c - 0.5) { p = q; c = qc; imp = true; }
+      }
+      for (let L = 1; L <= 3; L++) for (let i = 1; i + L <= n; i++) {
+        const seg = p.slice(i, i + L), rest = p.slice(0, i).concat(p.slice(i + L));
+        for (let j = 1; j <= rest.length; j++) for (const sg of [seg, seg.slice().reverse()]) {
+          const q = rest.slice(0, j).concat(sg, rest.slice(j)), qc = cost(q);
+          if (qc < c - 0.5) { p = q; c = qc; imp = true; }
+        }
+      }
+    }
+    return [p, c];
+  };
+  let [best, bc] = improve(path);
+  const t0 = Date.now();
+  for (let r = 0; r < 40 && n > 8 && Date.now() - t0 < 2500; r++) {
+    const q = best.slice(), a = 1 + Math.floor(Math.random() * (n - 3)), b = a + 1 + Math.floor(Math.random() * (n - a - 2)), c2 = b + 1 + Math.floor(Math.random() * (n - b - 1));
+    const kick = q.slice(0, a).concat(q.slice(b, c2), q.slice(a, b), q.slice(c2));
+    const [p2, pc] = improve(kick);
+    if (pc < bc - 0.5) { best = p2; bc = pc; }
+  }
+  return best;
+}
 async function optimize() {
   const pend = T.stops.filter(isOpen), okStops = pend.filter(hasCoord);
   if (okStops.length < 2) return toast('Need at least 2 open stops with a location.');
@@ -458,19 +494,10 @@ async function optimize() {
   }
   const real = !!M;
   if (!M) M = pts.map(a => pts.map(b => hav(a, b)));
-  const Dm = M.map((r, i) => r.map((v, k) => (v + M[k][i]) / 2));
-  const left = new Set(); for (let i = 1; i < n; i++) left.add(i);
-  const path = [0];
-  while (left.size) { const last = path[path.length - 1]; let best = -1, bd = Infinity; for (const i of left) if (Dm[last][i] < bd) { bd = Dm[last][i]; best = i; } path.push(best); left.delete(best); }
-  let improved = true, guard = 0;
-  while (improved && guard++ < 200) {
-    improved = false;
-    for (let i = 1; i < n - 1; i++) for (let k = i + 1; k < n; k++) {
-      const a = path[i - 1], b = path[i], c = path[k], d = k + 1 < n ? path[k + 1] : -1;
-      if (Dm[a][c] - Dm[a][b] + (d >= 0 ? Dm[b][d] - Dm[c][d] : 0) < -0.01) { path.splice(i, k - i + 1, ...path.slice(i, k + 1).reverse()); improved = true; }
-    }
-  }
-  let total = 0; for (let i = 1; i < n; i++) total += M[path[i - 1]][path[i]];
+  // stops a short walk apart: use the walking time, so close stops stay together despite one-way streets
+  const C = M.map((r, i) => r.map((v, k) => { const w = hav(pts[i], pts[k]); return i && k && w < 300 ? Math.min(v, w * 1.3 / 1.3) : v; }));
+  const path = tspOrder(C);
+  let total = 0; for (let i = 1; i < n; i++) total += C[path[i - 1]][path[i]];
   const ordered = path.slice(1).map(i => okStops[i - 1]);
   const rest = T.stops.filter(s => !ordered.includes(s));
   T.stops = T.stops.filter(s => stStatus(s)).concat(ordered, rest.filter(s => !stStatus(s)));
@@ -507,7 +534,7 @@ function renderPlanner() {
     const li = document.createElement('li'); li.className = stopCls(s, -1);
     const found = hasCoord(s) ? '' : s.failed ? '<div class="sfound warn">Location not found – tap to set on map</div>' : '<div class="sfound">Location will be looked up</div>';
     li.innerHTML = '<div class="num">' + (i + 1) + '</div><div class="sbody"><div class="saddr">' + esc(s.address) + '</div>' + found + badges(s) +
-      (s.note ? '<div class="snote" dir="auto">' + esc(s.note) + '</div>' : '') + '</div>' +
+      (s.note ? '<div class="snote" dir="auto">' + bidi(esc(s.note)) + '</div>' : '') + '</div>' +
       (isAdmin() ? '<div class="sbtns"><button data-a="up">&#9650;</button><button data-a="down">&#9660;</button></div>' : '');
     li.onclick = e => { const a = e.target.dataset.a; if (a) { e.stopPropagation(); return moveStop(i, a === 'up' ? -1 : 1); } openStop(s); };
     ul.appendChild(li);
@@ -894,7 +921,7 @@ function fillNavCard() {
   const s = T.stops[nav.idx], left = T.stops.filter(isOpen).length;
   $('ncStop').textContent = 'Stop ' + (nav.idx + 1) + ' of ' + T.stops.length + ' · ' + left + ' to go';
   $('ncAddr').textContent = s.address;
-  $('ncNote').textContent = s.note || '';
+  $('ncNote').textContent = bidi(s.note);
   const w = [schedText(s.schedule), timeText(s.schedule)].filter(Boolean).join(' · '), warn = timeWarn(s.schedule) || (!activeOn(s.schedule) ? 'Not planned for today' : '');
   $('ncWhen').textContent = warn ? '⚠ ' + warn : w ? '⏰ ' + w : '';
   $('ncWhen').classList.toggle('hidden', !warn && !w);
@@ -906,7 +933,7 @@ function renderNavList() {
     const li = document.createElement('li'); li.className = stopCls(s, i);
     const d = pos && hasCoord(s) ? ' · ' + fmtDist(hav([pos.lon, pos.lat], ll(s))) + ' away' : '';
     li.innerHTML = '<div class="num">' + (i + 1) + '</div><div class="sbody"><div class="saddr">' + esc(s.address) + '</div>' + (i === nav.idx ? '<span class="badge time">Now driving here</span>' : '') + badges(s) +
-      '<div class="sfound">' + (hasCoord(s) ? 'Tap to go here now' + d : 'No location') + '</div>' + (s.note ? '<div class="snote" dir="auto">' + esc(s.note) + '</div>' : '') + '</div>';
+      '<div class="sfound">' + (hasCoord(s) ? 'Tap to go here now' + d : 'No location') + '</div>' + (s.note ? '<div class="snote" dir="auto">' + bidi(esc(s.note)) + '</div>' : '') + '</div>';
     li.onclick = () => {
       if (sheetDrag.moved) return;
       if (i === nav.idx) return setSheet(false);
@@ -1002,7 +1029,7 @@ async function arrived() {
   nav.arrived = true; vibrate(400);
   const s = T.stops[nav.idx];
   $('arStop').textContent = 'Stop ' + (nav.idx + 1) + ' of ' + T.stops.length;
-  $('arAddr').textContent = s.address; $('arNote').textContent = s.note || '';
+  $('arAddr').textContent = s.address; $('arNote').textContent = bidi(s.note);
   const w = timeWarn(s.schedule) || timeText(s.schedule);
   $('arWhen').textContent = w ? '⏰ ' + w : ''; $('arWhen').classList.toggle('hidden', !w);
   $('btnNext').innerHTML = nextOpen(nav.idx + 1) >= 0 ? 'Next stop &#9654;' : 'Finish tour &#10003;';
