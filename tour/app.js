@@ -222,8 +222,8 @@ async function shareBlob(blob, name, mime) {
 const users = () => (ACC && ACC.users) || [];
 const PW_MIN = 8;
 function setMe(u) {
-  ME = u; sessionStorage.setItem('tournav.me', u ? u.id : '');
-  if (!u) { TOKEN = null; sessionStorage.removeItem('tournav.tk'); }
+  ME = u; localStorage.setItem('tournav.me', u ? u.id : '');
+  if (!u) { TOKEN = null; localStorage.removeItem('tournav.tk'); }
   document.body.classList.toggle('admin', isAdmin());
 }
 async function renderLogin() {
@@ -246,7 +246,7 @@ async function renderLogin() {
     const sec = await unlock(sel, $('lPw').value);
     busy(false);
     if (!sec || !sec.token) { $('lPw').value = ''; return toast('Wrong password'); }
-    TOKEN = sec.token; sessionStorage.setItem('tournav.tk', TOKEN);
+    TOKEN = sec.token; localStorage.setItem('tournav.tk', TOKEN);
     localStorage.setItem('tournav.last', sel.id); setMe(sel); afterLogin();
   };
   $('lGo').onclick = go; $('lPw').onkeydown = e => { if (e.key === 'Enter') go(); };
@@ -1414,8 +1414,11 @@ window.onBack = () => {
 };
 syncSatBtns();
 (function boot() {
-  const id = sessionStorage.getItem('tournav.me'), u = users().find(x => x.id === id);
-  if (u && TOKEN) { setMe(u); renderHome(); syncNow(); } else renderLogin();
+  const id = localStorage.getItem('tournav.me'), u = users().find(x => x.id === id);
+  if (u && TOKEN) {
+    setMe(u); renderHome(); syncNow();
+    loadAccounts().then(() => { if (ACC_FRESH && ME && !users().some(x => x.id === ME.id)) logout(); });
+  } else renderLogin();
   if (IS_ANDROID && Android.takeImport) { const t = Android.takeImport(); if (t) { try { const j = JSON.parse(t); setTimeout(() => importB64(j.b64, j.name), 300); } catch (e) {} } }
   if ('serviceWorker' in navigator && !IS_ANDROID && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

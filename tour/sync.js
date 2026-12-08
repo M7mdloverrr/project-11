@@ -1,8 +1,8 @@
 'use strict';
 // Shared storage on GitHub: public tour-accounts (password-locked logins), private tour-data (tours, history, photos).
 const GH = { api: 'https://api.github.com/repos/M7mdloverrr/', data: 'tour-data', acc: 'tour-accounts' };
-let TOKEN = sessionStorage.getItem('tournav.tk') || null;
-let ACC = null;
+let TOKEN = localStorage.getItem('tournav.tk') || null;
+let ACC = null, ACC_FRESH = false;
 try { ACC = JSON.parse(localStorage.getItem('tournav.acc')); } catch (e) {}
 const _enc = new TextEncoder(), _dec = new TextDecoder();
 function b64(buf) { const a = buf instanceof Uint8Array ? buf : new Uint8Array(buf); let s = ''; for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); }
@@ -58,7 +58,8 @@ async function ghBlob(path) {
 async function loadAccounts() {
   try {
     let j = null;
-    try { const f = await ghGet(GH.acc, 'accounts.json', !!TOKEN); if (f.text) j = JSON.parse(f.text); }
+    ACC_FRESH = false;
+    try { const f = await ghGet(GH.acc, 'accounts.json', !!TOKEN); if (f.text) { j = JSON.parse(f.text); ACC_FRESH = true; } }
     catch (e) {
       for (const u of ['https://m7mdloverrr.github.io/tour-accounts/accounts.json', 'https://raw.githubusercontent.com/M7mdloverrr/tour-accounts/main/accounts.json']) {
         try { const r = await fetch(u + '?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) { j = await r.json(); break; } } catch (e2) {}
