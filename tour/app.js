@@ -336,7 +336,12 @@ function renderHome() {
     const li = document.createElement('li'); li.className = 'card';
     li.innerHTML = '<div class="grow"><h3 dir="auto">' + esc(t.name) + '</h3><div class="sub">' + t.stops.length + ' stops · ' + act + ' active today' + (done ? ' · ' + done + ' done today' : '') + '</div></div>' +
       (isAdmin() ? '<button data-a="m">&#8942;</button>' : '');
-    li.onclick = e => { if (e.target.dataset.a === 'm') return tourMenu(t); openTour(t); };
+    let lp = null, lpDone = false;
+    const lpStart = () => { lpDone = false; clearTimeout(lp); lp = setTimeout(() => { lpDone = true; if (navigator.vibrate) navigator.vibrate(30); isAdmin() ? tourMenu(t) : toast('Only the admin can edit tours'); }, 550); };
+    const lpStop = () => clearTimeout(lp);
+    li.addEventListener('pointerdown', lpStart); ['pointerup', 'pointercancel', 'pointerleave', 'pointermove'].forEach(ev => li.addEventListener(ev, e => { if (ev !== 'pointermove' || Math.abs(e.movementX) + Math.abs(e.movementY) > 6) lpStop(); }));
+    li.oncontextmenu = e => e.preventDefault();
+    li.onclick = e => { if (lpDone) { lpDone = false; return; } if (e.target.dataset.a === 'm') return tourMenu(t); openTour(t); };
     ul.appendChild(li);
   });
 }

@@ -134,6 +134,9 @@ async function syncData() {
     // first sync of an old phone: give clashing local tours new ids
     if (D.sync.first) {
       const rid = new Map((R.tours || []).map(x => [x.id, x]));
+      const sig = x => x.name + '|' + x.stops.map(st => st.address).join(';');
+      const rsig = new Map((R.tours || []).map(x => [sig(x), x]));
+      D.tours = D.tours.filter(lt => { const rt = rsig.get(sig(lt)); if (!rt || rt.id === lt.id) return true; if (D.progress[lt.id] && !(R.progress || {})[rt.id]) D.progress[rt.id] = D.progress[lt.id]; delete D.progress[lt.id]; delete D.sync.h[lt.id]; return false; });
       D.tours.forEach(lt => { const rt = rid.get(lt.id); if (rt && _hT(rt) !== _hT(lt)) { const nid = 'T' + newId(); if (D.progress[lt.id]) { D.progress[nid] = D.progress[lt.id]; delete D.progress[lt.id]; } lt.id = nid; } });
       markChanges();
     }
