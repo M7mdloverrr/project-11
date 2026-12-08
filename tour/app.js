@@ -196,6 +196,7 @@ async function openPhoto(p, onDel) {
   $('vInfo').innerHTML = '<b>' + esc(p.address) + '</b><br>' + esc(p.tourName) + ' · ' + fmtDT(p.ts) + (p.user ? ' · ' + esc(p.user) : '');
   $('viewer').classList.remove('hidden');
   $('vClose').onclick = closeViewer;
+  $('vDel').classList.toggle('hidden', !(isAdmin() || (ME && p.user === ME.name)));
   $('vDel').onclick = async () => {
     if (!confirm('Delete this photo?')) return;
     await idb('photos', 'readwrite', s => s.delete(p.id)); await idb('blobs', 'readwrite', s => s.delete(p.id)); if (p.up) { (D.photoDel = D.photoDel || []).push({ id: p.id, mon: p.day.slice(0, 7) }); save(); }
@@ -711,31 +712,76 @@ $('pickOk').onclick = () => {
 
 // ---------- history ----------
 let H = [];
+let HV = [], HP = [];
 async function renderHistory() {
   showScreen('history');
   if (TOKEN && !SY.running) syncNow();
+  const sel = $('hTour'), cur = sel.value;
+  sel.innerHTML = '<option value="">' + esc(t('All tours')) + '</option>' + D.tours.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>').join('');
+  sel.value = D.tours.some(x => x.id === cur) ? cur : '';
   $('hRows').innerHTML = '<tr><td colspan="4">Loading…</td></tr>';
-  try {
-    const [vs, ps] = await Promise.all([idbAll('visits'), idbAll('photos')]);
-    const g = new Map();
-    const row = x => { const k = x.day + '|' + x.tourId + '|' + x.stopId; let r = g.get(k); if (!r) { r = { day: x.day, ts: x.ts, tourName: x.tourName, address: x.address, users: new Set(), status: '', photos: [] }; g.set(k, r); } r.ts = Math.max(r.ts, x.ts); if (x.user) r.users.add(x.user); return r; };
-    vs.forEach(v => { const r = row(v); r.status = v.status; });
-    ps.forEach(p => row(p).photos.push(p));
-    H = Array.from(g.values()).sort((a, b) => b.ts - a.ts);
-  } catch (e) { H = []; toast('Could not read history'); }
+  try { [HV, HP] = await Promise.all([idbAll('visits'), idbAll('photos')]); } catch (e) { HV = []; HP = []; toast('Could not read history'); }
   drawHistory();
 }
+const d2s = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const addDays = (day, n) => { const d = new Date(day + 'T12:00:00'); d.setDate(d.getDate() + n); return d2s(d); };
+const hCls = r => r.st === 'skipped' ? 'r' : (r.st === 'done' || r.ph.length) ? (r.ph.length ? 'g' : 'y') : 'n';
+const H_LBL = { g: 'Done · photo', y: 'Done · no photo', r: 'Skipped', n: 'Not visited' };
 function drawHistory() {
-  const q = $('hSearch').value.trim().toLowerCase(), f = $('hFrom').value, t = $('hTo').value, only = $('hPhotos').checked;
-  const rows = H.filter(r => (!f || r.day >= f) && (!t || r.day <= t) && (!only || r.photos.length) &&
-    (!q || (r.address + ' ' + r.tourName + ' ' + Array.from(r.users).join(' ') + ' ' + fmtDay(r.day)).toLowerCase().includes(q)));
-  $('hEmpty').classList.toggle('hidden', rows.length > 0);
-  const shown = rows.slice(0, 400);
-  $('hRows').innerHTML = shown.map((r, k) => '<tr><td class="d">' + fmtDay(r.day) + '<br>' + fmtDT(r.ts).slice(11) + '</td><td><b>' + esc(r.address) + '</b><br><span class="hint">' + esc(r.tourName) + (r.status ? ' · ' + (r.status === 'done' ? 'Done' : 'Skipped') : '') + '</span></td><td>' + esc(Array.from(r.users).join(', ')) + '</td><td><div class="mini">' +
-    r.photos.map((p, j) => '<img data-k="' + k + '" data-j="' + j + '" src="' + thumbSrc(p) + '"' + (p.thumb ? '' : ' data-pid="' + p.id + '"') + ' alt="">').join('') + '</div></td></tr>').join('');
-  $('hRows').querySelectorAll('img').forEach(im => im.onclick = () => openPhoto(shown[+im.dataset.k].photos[+im.dataset.j], renderHistory)); fillThumbs();
+  const q = $('hSearch').value.trim().toLowerCase(), f = $('hFrom').value, to = $('hTo').value, only = $('hPhotos').checked, tf = $('hTour').value;
+  const key = (day, tid, sid) => day + '|' + tid + '|' + sid;
+  const V = new Map(), P = new Map(), days = new Set([today()]);
+  HV.forEach(v => { const k = key(v.day, v.tourId, v.stopId), o = V.get(k); if (!o || o.ts < v.ts) V.set(k, v); days.add(v.day); });
+  HP.forEach(p => { const k = key(p.day, p.tourId, p.stopId); if (!P.has(k)) P.set(k, []); P.get(k).push(p); days.add(p.day); });
+  let dl;
+  if (f || to) { dl = []; const lo = f || to, hi = to || f; for (let d = hi, n = 0; d >= lo && n < 92; d = addDays(d, -1), n++) dl.push(d); }
+  else dl = Array.from(days).sort().reverse().slice(0, 31);
+  const tours = D.tours.filter(x => !tf || x.id === tf);
+  let html = '', cnt = 0; const cells = [];
+  for (const day of dl) {
+    const dt = new Date(day + 'T12:00:00'), groups = [], known = new Set();
+    for (const tr of tours) {
+      const p = D.progress[tr.id], rows = [];
+      tr.stops.forEach(s => {
+        const k = key(day, tr.id, s.id), v = V.get(k), ph = P.get(k) || []; known.add(k);
+        let st = v ? v.status : '';
+        if (p && p.day === day && p.status[s.id]) st = p.status[s.id];
+        if (!v && !ph.length && !st && !activeOn(s.schedule, dt)) return;
+        rows.push({ address: s.address, st, v, ph });
+      });
+      groups.push({ name: tr.name, rows });
+    }
+    const extra = new Map();
+    HV.concat(HP).forEach(x => {
+      if (x.day !== day) return;
+      const k = key(day, x.tourId, x.stopId);
+      if (known.has(k) || (tf && x.tourId !== tf)) return;
+      known.add(k);
+      if (!extra.has(x.tourId)) extra.set(x.tourId, { name: x.tourName, rows: [] });
+      const v = V.get(k); extra.get(x.tourId).rows.push({ address: x.address, st: v ? v.status : '', v, ph: P.get(k) || [] });
+    });
+    groups.push(...extra.values());
+    for (const g of groups) {
+      const rows = g.rows.filter(r => (!only || r.ph.length) && (!q || (r.address + ' ' + g.name + ' ' + (r.v ? r.v.user : '') + ' ' + r.ph.map(x => x.user).join(' ') + ' ' + fmtDay(day)).toLowerCase().includes(q)));
+      if (!rows.length) continue;
+      const n = c => rows.filter(r => hCls(r) === c).length;
+      html += '<tr class="hday"><td colspan="4"><b>' + fmtDay(day) + '</b> · <span dir="auto">' + esc(g.name) + '</span><span class="hcount">' + ['g', 'y', 'r', 'n'].map(c => '<i class="dot st-' + c + '"></i>' + n(c)).join('') + '</span></td></tr>';
+      for (const r of rows) {
+        if (++cnt > 2500) break;
+        const c = hCls(r), users = new Set([r.v && r.v.user].concat(r.ph.map(x => x.user)).filter(Boolean));
+        const ts = Math.max(r.v ? r.v.ts : 0, ...r.ph.map(x => x.ts)), ci = cells.push(r.ph) - 1;
+        html += '<tr class="st-' + c + '"><td class="d">' + (ts ? fmtDT(ts).slice(11) : '') + '</td><td><b>' + esc(r.address) + '</b><br><span class="hint">' + esc(t(H_LBL[c])) + '</span></td><td>' + esc(Array.from(users).join(', ')) + '</td><td><div class="mini">' +
+          r.ph.map((p, j) => '<img data-k="' + ci + '" data-j="' + j + '" src="' + thumbSrc(p) + '"' + (p.thumb ? '' : ' data-pid="' + p.id + '"') + ' alt="">').join('') + '</div></td></tr>';
+      }
+    }
+  }
+  $('hEmpty').classList.toggle('hidden', !!html);
+  $('hRows').innerHTML = html;
+  $('hRows').querySelectorAll('img').forEach(im => im.onclick = () => openPhoto(cells[+im.dataset.k][+im.dataset.j], renderHistory));
+  fillThumbs();
 }
-['hSearch', 'hFrom', 'hTo', 'hPhotos'].forEach(id => $(id).oninput = drawHistory);
+['hSearch', 'hFrom', 'hTo', 'hPhotos', 'hTour'].forEach(id => $(id).oninput = drawHistory);
+$('hTour').onchange = drawHistory;
 $('hPhotos').onchange = drawHistory;
 
 // ---------- location ----------

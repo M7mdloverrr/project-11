@@ -101,7 +101,9 @@
   <div class="filters">
     <input id="hSearch" placeholder="Search address, tour, worker…">
     <div class="frow"><label>From <input id="hFrom" type="date"></label><label>To <input id="hTo" type="date"></label></div>
+    <select id="hTour"></select>
     <label class="chk"><input id="hPhotos" type="checkbox"> Only with photos</label>
+    <div class="legend"><span><i class="dot st-g"></i><em>Done · photo</em></span><span><i class="dot st-y"></i><em>Done · no photo</em></span><span><i class="dot st-r"></i><em>Skipped</em></span><span><i class="dot st-n"></i><em>Not visited</em></span></div>
   </div>
   <div class="tablewrap"><table class="htable"><thead><tr><th>Date</th><th>Stop</th><th>Worker</th><th>Photos</th></tr></thead><tbody id="hRows"></tbody></table></div>
   <div id="hEmpty" class="empty hidden">Nothing found.</div>
@@ -176,7 +178,7 @@
   <img id="vImg" alt="">
   <div class="vbar">
     <div id="vInfo" class="vinfo"></div>
-    <div class="dlgbtns"><button id="vDel" class="danger admin-only">Delete</button><button id="vShare">Share / Save</button><button id="vClose" class="primary">Close</button></div>
+    <div class="dlgbtns"><button id="vDel" class="danger">Delete</button><button id="vShare">Share / Save</button><button id="vClose" class="primary">Close</button></div>
   </div>
 </div>
 <input id="fileIn" type="file" class="hidden" accept=".smarttour,.json,.txt,.csv,.pdf,.xlsx,.xls,.ods,application/pdf,application/json,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">
