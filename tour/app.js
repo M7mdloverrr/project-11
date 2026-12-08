@@ -495,9 +495,9 @@ async function optimize() {
   }
   const real = !!M;
   if (!M) M = pts.map(a => pts.map(b => hav(a, b)));
-  // each tap tries the next method: straight line, streets (nearest first), smart (stops <= 50 m apart are walked)
+  // each tap tries the next method: straight line, streets (nearest first), smart (least total driving; the car drives to every stop)
   const meth = T.sortM = ((T.sortM ?? -1) + 1) % SORT_METHODS.length;
-  const C = M.map((r, i) => r.map((v, k) => { const w = hav(pts[i], pts[k]); return i && k && i !== k && w <= 50 ? Math.min(v, w / 1.3) : v; }));
+  const C = M;
   let path;
   if (meth === 0) path = tspOrder(pts.map(a => pts.map(b => hav(a, b))));
   else if (meth === 1) {
