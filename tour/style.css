@@ -147,3 +147,18 @@ button.huge{font-size:22px;padding:18px;margin-top:6px;background:#2e7d32}
 .pin.done{background:#2e7d32}.pin.skipped,.pin.off{background:#9e9e9e}.pin.cur{background:#d32f2f;width:32px;height:32px;font-size:14px}
 .me{width:40px;height:40px}
 .me svg{width:40px;height:40px;filter:drop-shadow(0 1px 3px rgba(0,0,0,.5))}
+
+.langs{display:flex;gap:8px;justify-content:center;margin-top:18px}
+.langs button{flex:0 0 auto;padding:8px 12px;font-size:14px}
+.langs button.sel{background:#1565c0;color:#fff}
+[dir=rtl] .icon[aria-label],[dir=rtl] #btnBackHome,[dir=rtl] #btnBackPlanner,[dir=rtl] .backhome{transform:scaleX(-1)}
+[dir=rtl] #btnMenu,[dir=rtl] #btnTourMenu{transform:none}
+[dir=rtl] .barbtns{margin-left:0;margin-right:auto}
+[dir=rtl] .menu button,[dir=rtl] .htable th{text-align:right}
+[dir=rtl] .note{border-left:0;border-right:4px solid #ffb300}
+[dir=rtl] input,[dir=rtl] textarea{unicode-bidi:plaintext}
+[dir=rtl] .navmap,[dir=rtl] .planmap,[dir=rtl] .pickmap{direction:ltr}
+.langs button{width:auto;display:inline-block;margin:0}
+[dir=rtl] .bdist{direction:ltr;text-align:right}
+.syncstate{padding:0 14px 4px;font-size:12px;color:#2e7d32}
+.syncstate.bad{color:#e65100}
