@@ -698,7 +698,7 @@ function drawPlanMap() {
   const coords = [];
   T.stops.forEach((s, i) => {
     if (!hasCoord(s)) return;
-    coords.push(ll(s));
+    if (activeOn(s.schedule)) coords.push(ll(s));
     const el = pinEl(i + 1, pinCls(s)); el.onclick = e => { e.stopPropagation(); openStop(s); };
     planMarkers.push(new maplibregl.Marker({ element: el }).setLngLat(ll(s)).addTo(planMap));
   });
