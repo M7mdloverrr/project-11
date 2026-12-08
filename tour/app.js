@@ -26,8 +26,10 @@ function load() {
   d = Object.assign(def(), d); d.settings = Object.assign(def().settings, d.settings);
   return d;
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) { toast('Storage full – could not save!', 5000); } }
-const newId = () => D.nextId++;
+function save() { if (window.markChanges) markChanges(); if (window.syncSoon) syncSoon(); try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) { toast('Storage full – could not save!', 5000); } }
+let _lastId = 0;
+const newId = () => { let n = Date.now() * 1000 + Math.floor(Math.random() * 1000); if (n <= _lastId) n = _lastId + 1; _lastId = n; return n; };
+function resetProg(t) { D.progress[t.id] = { day: today(), status: {}, active: null, rs: Date.now() }; }
 let T = null; // current tour
 let ME = null; // logged-in user
 const isAdmin = () => ME && ME.role === 'admin';
@@ -143,7 +145,7 @@ const idbAll = store => idb(store, 'readonly', s => s.getAll());
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function logVisit(stop, status) {
   if (!T) return;
-  return idb('visits', 'readwrite', s => s.put({ id: uid(), ts: Date.now(), day: today(), tourId: T.id, tourName: T.name, stopId: stop.id, address: stop.address, user: ME ? ME.name : '', status })).catch(() => {});
+  return idb('visits', 'readwrite', s => s.put({ id: uid(), ts: Date.now(), day: today(), tourId: T.id, tourName: T.name, stopId: stop.id, address: stop.address, user: ME ? ME.name : '', status })).then(() => window.syncSoon && syncSoon()).catch(() => {});
 }
 function loadImg(file) {
   return new Promise((res, rej) => { const u = URL.createObjectURL(file), im = new Image(); im.onload = () => { res(im); setTimeout(() => URL.revokeObjectURL(u), 1000); }; im.onerror = () => rej(new Error('Not an image')); im.src = u; });
@@ -169,6 +171,7 @@ async function addPhotos(stop, files) {
     } catch (e) { toast('Could not save a photo: ' + e.message, 4000); }
   }
   busy(false);
+  if (n && window.syncSoon) syncSoon(500);
   if (n) toast(n + ' photo' + (n > 1 ? 's' : '') + ' saved');
   return n;
 }
@@ -184,7 +187,9 @@ $('photoIn').onchange = async e => {
 async function photosFor(tourId, stopId) { return (await idbAll('photos')).filter(p => p.tourId === tourId && p.stopId === stopId).sort((a, b) => b.ts - a.ts); }
 let viewerUrl = null;
 async function openPhoto(p, onDel) {
-  const blob = await idb('blobs', 'readonly', s => s.get(p.id));
+  busy(t('Loading…'));
+  const blob = await photoBlob(p);
+  busy(false);
   if (viewerUrl) URL.revokeObjectURL(viewerUrl);
   viewerUrl = blob ? URL.createObjectURL(blob) : p.thumb;
   $('vImg').src = viewerUrl;
@@ -193,7 +198,7 @@ async function openPhoto(p, onDel) {
   $('vClose').onclick = closeViewer;
   $('vDel').onclick = async () => {
     if (!confirm('Delete this photo?')) return;
-    await idb('photos', 'readwrite', s => s.delete(p.id)); await idb('blobs', 'readwrite', s => s.delete(p.id));
+    await idb('photos', 'readwrite', s => s.delete(p.id)); await idb('blobs', 'readwrite', s => s.delete(p.id)); if (p.up) { (D.photoDel = D.photoDel || []).push({ id: p.id, mon: p.day.slice(0, 7) }); save(); }
     closeViewer(); if (onDel) onDel();
   };
   $('vShare').onclick = () => shareBlob(blob || dataUrlBlob(p.thumb), 'photo-' + p.day + '-' + p.address.replace(/[^\wäöüß]+/gi, '_').slice(0, 40) + '.jpg', 'image/jpeg');
@@ -210,86 +215,98 @@ async function shareBlob(blob, name, mime) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
 }
 
-// ---------- users (local only) ----------
-const b64e = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
-async function hashPw(pw, salt) {
-  const enc = new TextEncoder();
-  if (crypto.subtle) {
-    const key = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
-    return b64e(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: enc.encode(salt), iterations: 120000, hash: 'SHA-256' }, key, 256));
-  }
-  let h = 0; const s = salt + pw; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return 'x' + h;
-}
-async function setPw(u, pw) { u.salt = uid() + uid(); u.hash = await hashPw(pw, u.salt); }
-async function checkPw(u, pw) { return (await hashPw(pw, u.salt)) === u.hash; }
+// ---------- users (shared, password-locked, see sync.js) ----------
+const users = () => (ACC && ACC.users) || [];
+const PW_MIN = 8;
 function setMe(u) {
   ME = u; sessionStorage.setItem('tournav.me', u ? u.id : '');
+  if (!u) { TOKEN = null; sessionStorage.removeItem('tournav.tk'); }
   document.body.classList.toggle('admin', isAdmin());
 }
-function renderLogin() {
+async function renderLogin() {
   showScreen('login');
   const box = $('loginBody');
-  if (!D.users.length) {
-    box.innerHTML = '<p class="hint">Welcome! Create the <b>admin</b> account. The admin can add workers, tours and stops. Everything is saved only on this phone.</p>' +
-      '<label>Admin name</label><input id="lName" value="Admin" autocomplete="username"><label>Password</label><input id="lPw" type="password" autocomplete="new-password"><label>Repeat password</label><input id="lPw2" type="password" autocomplete="new-password">' +
-      '<button id="lGo" class="primary">Create admin</button><p class="hint">Write the password down. It cannot be recovered without a server.</p>';
-    $('lGo').onclick = async () => {
-      const name = $('lName').value.trim(), pw = $('lPw').value;
-      if (!name) return toast('Enter a name'); if (pw.length < 4) return toast('Password: at least 4 characters'); if (pw !== $('lPw2').value) return toast('Passwords do not match');
-      const u = { id: 'U' + newId(), name, role: 'admin' }; await setPw(u, pw); D.users.push(u); save(); setMe(u); afterLogin();
-    };
-    return;
+  if (!users().length) box.innerHTML = '<p class="hint">Loading…</p>';
+  await loadAccounts();
+  if (curScreen() !== 'login') return;
+  if (!users().length) {
+    box.innerHTML = '<p class="hint">Internet is needed for the first login.</p><button id="lRetry" class="primary">Try again</button>';
+    $('lRetry').onclick = renderLogin; return;
   }
-  let sel = D.users.length === 1 ? D.users[0] : D.users.find(u => u.id === localStorage.getItem('tournav.last')) || null;
+  let sel = users().length === 1 ? users()[0] : users().find(u => u.id === localStorage.getItem('tournav.last')) || null;
   box.innerHTML = '<label>Who are you?</label><div class="userpick" id="lUsers"></div><label>Password</label><input id="lPw" type="password" autocomplete="current-password"><button id="lGo" class="primary">Log in</button>';
-  const draw = () => { $('lUsers').innerHTML = ''; D.users.forEach(u => { const b = document.createElement('button'); b.textContent = u.name + (u.role === 'admin' ? ' (admin)' : ''); if (sel === u) b.className = 'sel'; b.onclick = () => { sel = u; draw(); $('lPw').focus(); }; $('lUsers').appendChild(b); }); };
+  const draw = () => { $('lUsers').innerHTML = ''; users().forEach(u => { const b = document.createElement('button'); b.textContent = u.name + (u.role === 'admin' ? ' (admin)' : ''); if (sel && sel.id === u.id) b.className = 'sel'; b.onclick = () => { sel = u; draw(); $('lPw').focus(); }; $('lUsers').appendChild(b); }); };
   draw();
   const go = async () => {
     if (!sel) return toast('Tap your name first');
-    if (!(await checkPw(sel, $('lPw').value))) { $('lPw').value = ''; return toast('Wrong password'); }
+    busy(t('Checking password…'));
+    const sec = await unlock(sel, $('lPw').value);
+    busy(false);
+    if (!sec || !sec.token) { $('lPw').value = ''; return toast('Wrong password'); }
+    TOKEN = sec.token; sessionStorage.setItem('tournav.tk', TOKEN);
     localStorage.setItem('tournav.last', sel.id); setMe(sel); afterLogin();
   };
   $('lGo').onclick = go; $('lPw').onkeydown = e => { if (e.key === 'Enter') go(); };
 }
 function afterLogin() {
   renderHome();
+  syncNow();
   if (pendingFile) { const f = pendingFile; pendingFile = null; handleFile(f, null); }
 }
 function logout() { if (nav) endNav(); setMe(null); T = null; renderLogin(); }
-function renderUsers() {
+async function renderUsers() {
   showScreen('workers');
-  const ul = $('userList'); ul.innerHTML = '';
-  D.users.forEach(u => {
-    const li = document.createElement('li'); li.className = 'card';
-    li.innerHTML = '<div class="grow"><h3>' + esc(u.name) + '</h3><div class="sub">' + (u.role === 'admin' ? 'Admin' : 'Worker') + (u === ME ? ' · you' : '') + '</div></div><button>Edit</button>';
-    li.querySelector('button').onclick = () => editUser(u);
-    ul.appendChild(li);
-  });
+  const draw = () => {
+    const ul = $('userList'); ul.innerHTML = '';
+    users().forEach(u => {
+      const li = document.createElement('li'); li.className = 'card';
+      li.innerHTML = '<div class="grow"><h3>' + esc(u.name) + '</h3><div class="sub">' + (u.role === 'admin' ? 'Admin' : 'Worker') + (ME && u.id === ME.id ? ' · you' : '') + '</div></div><button>Edit</button>';
+      li.querySelector('button').onclick = () => editUser(u);
+      ul.appendChild(li);
+    });
+  };
+  draw(); await loadAccounts(); if (curScreen() === 'workers') draw();
+}
+async function saveAcc(fn, okMsg) {
+  busy(t('Saving…'));
+  try { const r = await editAccounts(fn); busy(false); if (r !== false && okMsg) toast(okMsg); return r !== false; }
+  catch (e) { busy(false); toast(t('No internet – could not save. Try again.'), 4000); return false; }
 }
 function editUser(u) {
   const isNew = !u;
   dialog(isNew ? 'Add worker' : esc(u.name), '<label>Name</label><input id="uName" value="' + esc(u ? u.name : '') + '"><label>Role</label><select id="uRole"><option value="worker">Worker (navigate, photos)</option><option value="admin">Admin (can edit everything)</option></select>' +
-    '<label>' + (isNew ? 'Password' : 'New password (leave empty to keep)') + '</label><input id="uPw" type="password" autocomplete="new-password">',
-    [].concat(isNew || u === ME ? [] : [{ t: 'Delete', c: 'danger', f: () => { if (!confirm('Delete ' + u.name + '?')) return false; D.users = D.users.filter(x => x !== u); save(); renderUsers(); } }],
+    '<label>' + (isNew ? 'Password' : 'New password (leave empty to keep)') + '</label><input id="uPw" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint">At least 8 characters</div>',
+    [].concat(isNew || (ME && u.id === ME.id) ? [] : [{ t: 'Delete', c: 'danger', f: async () => {
+      if (!confirm('Delete ' + u.name + '?')) return false;
+      await saveAcc(acc => { acc.users = acc.users.filter(x => x.id !== u.id); });
+      renderUsers();
+    } }],
       [{ t: 'Cancel' }, { t: 'Save', c: 'primary', f: async () => {
         const name = $('uName').value.trim(), pw = $('uPw').value, role = $('uRole').value;
         if (!name) { toast('Enter a name'); return false; }
-        if (D.users.some(x => x !== u && x.name.toLowerCase() === name.toLowerCase())) { toast('This name already exists'); return false; }
-        if ((isNew || pw) && pw.length < 4) { toast('Password: at least 4 characters'); return false; }
-        if (!isNew && u.role === 'admin' && role !== 'admin' && D.users.filter(x => x.role === 'admin').length < 2) { toast('Keep at least one admin'); return false; }
-        const x = u || { id: 'U' + newId() };
-        x.name = name; x.role = role; if (pw) await setPw(x, pw);
-        if (isNew) D.users.push(x);
-        save(); if (x === ME) setMe(x); renderUsers();
+        if (users().some(x => (!u || x.id !== u.id) && x.name.toLowerCase() === name.toLowerCase())) { toast('This name already exists'); return false; }
+        if ((isNew || pw) && pw.length < PW_MIN) { toast('Password: at least 8 characters'); return false; }
+        if (!isNew && u.role === 'admin' && role !== 'admin' && users().filter(x => x.role === 'admin').length < 2) { toast('Keep at least one admin'); return false; }
+        const ok = await saveAcc(async acc => {
+          let x = isNew ? null : acc.users.find(y => y.id === u.id);
+          if (!x) { x = { id: 'U' + newId() }; acc.users.push(x); }
+          x.name = name; x.role = role;
+          if (pw) await lockFor(x, pw, { token: TOKEN });
+        }, t('Saved'));
+        if (!ok) return false;
+        if (ME && !isNew && u.id === ME.id) setMe(users().find(y => y.id === ME.id) || ME);
+        renderUsers();
       } }]));
   $('uRole').value = u ? u.role : 'worker';
 }
 function changeOwnPw() {
-  dialog('Change password', '<label>Current password</label><input id="cOld" type="password"><label>New password</label><input id="cNew" type="password">',
+  dialog('Change password', '<label>Current password</label><input id="cOld" type="password"><label>New password</label><input id="cNew" type="password"><div class="hint">At least 8 characters</div>',
     [{ t: 'Cancel' }, { t: 'Save', c: 'primary', f: async () => {
-      if (!(await checkPw(ME, $('cOld').value))) { toast('Wrong password'); return false; }
-      if ($('cNew').value.length < 4) { toast('At least 4 characters'); return false; }
-      await setPw(ME, $('cNew').value); save(); toast('Password changed');
+      const me = users().find(x => x.id === ME.id) || ME;
+      if (!(await unlock(me, $('cOld').value))) { toast('Wrong password'); return false; }
+      const pw = $('cNew').value;
+      if (pw.length < PW_MIN) { toast('At least 8 characters'); return false; }
+      return await saveAcc(async acc => { const x = acc.users.find(y => y.id === ME.id); if (!x) return false; await lockFor(x, pw, { token: TOKEN }); }, t('Password changed'));
     } }]);
 }
 
@@ -330,7 +347,7 @@ function tourMenu(t) {
     { t: 'Rename', f: () => renameTour(t) },
     { t: 'Duplicate', f: () => { const c = JSON.parse(JSON.stringify(t)); c.id = 'T' + newId(); c.name = t.name + ' (copy)'; c.created = Date.now(); c.stops.forEach(s => s.id = newId()); D.tours.splice(D.tours.indexOf(t) + 1, 0, c); save(); T ? openTour(c) : renderHome(); toast('Tour duplicated'); } },
     { t: 'Tour info / instructions', f: () => tourInfo(t) },
-    { t: 'Reset today\'s progress', f: () => { if (!confirm('Mark all stops of this tour as not done?')) return; delete D.progress[t.id]; save(); T ? renderPlanner() : renderHome(); } },
+    { t: 'Reset today\'s progress', f: () => { if (!confirm('Mark all stops of this tour as not done?')) return; resetProg(t); save(); T ? renderPlanner() : renderHome(); } },
     { t: 'Export / share tour file', f: () => exportTours([t], t.name) },
     { t: 'Delete tour', c: 'danger', f: () => { if (!confirm('Delete the tour "' + t.name + '"? Photos and history stay saved.')) return; D.tours = D.tours.filter(x => x !== t); delete D.progress[t.id]; save(); renderHome(); } },
   ]);
@@ -363,7 +380,7 @@ $('btnMenu').onclick = () => menu('Menu', [].concat(
   isAdmin() ? [{ t: 'Workers & passwords', f: renderUsers }] : [],
   [{ t: 'History & photos', f: renderHistory }, { t: 'Settings', f: settingsDlg }, { t: 'Change my password', f: changeOwnPw }],
   isAdmin() && D.tours.length ? [{ t: 'Backup all tours (file)', f: () => exportTours(D.tours, 'all-tours-' + today()) }] : [],
-  [{ t: 'Install on iPhone / help', f: helpDlg }, { t: 'Log out', f: logout }]));
+  [{ t: 'Language', f: () => menu('Language', [['de', 'Deutsch'], ['ar', 'العربية'], ['en', 'English']].map(([l, n]) => ({ t: n, f: () => setLang(l) }))) }, { t: 'Install on iPhone / help', f: helpDlg }, { t: 'Log out', f: logout }]));
 $('btnHistory').onclick = renderHistory;
 
 // ---------- geocoding ----------
@@ -505,7 +522,7 @@ function moveStop(i, d) {
   const k = i + d; if (k < 0 || k >= T.stops.length) return;
   [T.stops[i], T.stops[k]] = [T.stops[k], T.stops[i]]; T.estimate = null; save(); renderPlanner();
 }
-$('btnNewDay').onclick = () => { if (!confirm('Start a new day? All stops become "not done" again (history is kept).')) return; delete D.progress[T.id]; save(); renderPlanner(); };
+$('btnNewDay').onclick = () => { if (!confirm('Start a new day? All stops become "not done" again (history is kept).')) return; resetProg(T); save(); renderPlanner(); };
 
 // ---------- stop page ----------
 let SP = null;
@@ -587,8 +604,8 @@ async function renderStop() {
     const ph = await photosFor(t.id, s.id);
     if (SP !== s) return;
     $('spNoPh').classList.toggle('hidden', ph.length > 0);
-    $('spPhotos').innerHTML = ph.map((p, k) => '<div class="thumb" data-k="' + k + '"><img src="' + p.thumb + '" alt=""><span>' + fmtDT(p.ts) + '</span></div>').join('');
-    $('spPhotos').querySelectorAll('.thumb').forEach(el => el.onclick = () => openPhoto(ph[+el.dataset.k], renderStop));
+    $('spPhotos').innerHTML = ph.map((p, k) => '<div class="thumb" data-k="' + k + '"><img src="' + thumbSrc(p) + '"' + (p.thumb ? '' : ' data-pid="' + p.id + '"') + ' alt=""><span>' + fmtDT(p.ts) + '</span></div>').join('');
+    $('spPhotos').querySelectorAll('.thumb').forEach(el => el.onclick = () => openPhoto(ph[+el.dataset.k], renderStop)); fillThumbs();
     const vs = (await idbAll('visits')).filter(v => v.tourId === t.id && v.stopId === s.id).sort((a, b) => b.ts - a.ts).slice(0, 30);
     if (SP !== s) return;
     $('spHist').innerHTML = vs.length ? vs.map(v => fmtDT(v.ts) + ' · ' + (v.status === 'done' ? 'Done' : 'Skipped') + (v.user ? ' · ' + esc(v.user) : '')).join('<br>') : 'No visits yet.';
@@ -617,7 +634,7 @@ function settingsDlg() {
 }
 function helpDlg() {
   dialog('Help', '<p><b>iPhone:</b> open this page in <b>Safari</b>, tap the Share button, then <b>Add to Home Screen</b>. Start it from the home-screen icon.</p>' +
-    '<p><b>Data:</b> tours, workers, photos and history are saved only on this phone. Use <b>Backup all tours</b> to copy tours to another phone (photos and passwords are not included).</p>' +
+    '<p><b>Data:</b> tours, workers, photos and history are shared with all phones through your private GitHub storage. Without internet the app keeps working and syncs later.</p>' +
     '<p><b>Navigation:</b> swipe the bottom panel up to see all stops. Tap a stop to drive there now.</p>', [{ t: 'OK', c: 'primary' }]);
 }
 
@@ -691,6 +708,7 @@ $('pickOk').onclick = () => {
 let H = [];
 async function renderHistory() {
   showScreen('history');
+  if (TOKEN && !SY.running) syncNow();
   $('hRows').innerHTML = '<tr><td colspan="4">Loading…</td></tr>';
   try {
     const [vs, ps] = await Promise.all([idbAll('visits'), idbAll('photos')]);
@@ -709,8 +727,8 @@ function drawHistory() {
   $('hEmpty').classList.toggle('hidden', rows.length > 0);
   const shown = rows.slice(0, 400);
   $('hRows').innerHTML = shown.map((r, k) => '<tr><td class="d">' + fmtDay(r.day) + '<br>' + fmtDT(r.ts).slice(11) + '</td><td><b>' + esc(r.address) + '</b><br><span class="hint">' + esc(r.tourName) + (r.status ? ' · ' + (r.status === 'done' ? 'Done' : 'Skipped') : '') + '</span></td><td>' + esc(Array.from(r.users).join(', ')) + '</td><td><div class="mini">' +
-    r.photos.map((p, j) => '<img data-k="' + k + '" data-j="' + j + '" src="' + p.thumb + '" alt="">').join('') + '</div></td></tr>').join('');
-  $('hRows').querySelectorAll('img').forEach(im => im.onclick = () => openPhoto(shown[+im.dataset.k].photos[+im.dataset.j], renderHistory));
+    r.photos.map((p, j) => '<img data-k="' + k + '" data-j="' + j + '" src="' + thumbSrc(p) + '"' + (p.thumb ? '' : ' data-pid="' + p.id + '"') + ' alt="">').join('') + '</div></td></tr>').join('');
+  $('hRows').querySelectorAll('img').forEach(im => im.onclick = () => openPhoto(shown[+im.dataset.k].photos[+im.dataset.j], renderHistory)); fillThumbs();
 }
 ['hSearch', 'hFrom', 'hTo', 'hPhotos'].forEach(id => $(id).oninput = drawHistory);
 $('hPhotos').onchange = drawHistory;
@@ -779,7 +797,7 @@ async function startTour(resume) {
   if (!T.stops.length) return toast('Add stops first');
   if (T.stops.some(s => !hasCoord(s) && !s.failed)) await geocodeMissing();
   const p = prog();
-  if (p.day !== today() && Object.keys(p.status).length && !resume) { if (confirm('Start a new day? Yesterday\'s "done" marks are cleared (history is kept).')) { delete D.progress[T.id]; save(); } }
+  if (p.day !== today() && Object.keys(p.status).length && !resume) { if (confirm('Start a new day? Yesterday\'s "done" marks are cleared (history is kept).')) { resetProg(T); save(); } }
   const act = T.stops.findIndex(s => s.id === prog().active);
   const i = resume && act >= 0 && isOpen(T.stops[act]) ? act : nextOpen(0);
   if (i < 0) return toast(T.stops.some(isOpen) ? 'Open stops have no location. Open them and use "Set on map".' : 'No open stops for today.', 4000);
@@ -1081,7 +1099,7 @@ function addStopsTo(target, stops, name, info) {
   let t = target;
   if (!t) {
     const ex = D.tours.find(x => x.name === name);
-    if (ex && confirm('A tour named "' + name + '" already exists.\n\nOK = replace it\nCancel = keep both')) { ex.stops = stops; ex.info = info || ex.info; delete D.progress[ex.id]; ex.estimate = null; t = ex; save(); }
+    if (ex && confirm('A tour named "' + name + '" already exists.\n\nOK = replace it\nCancel = keep both')) { ex.stops = stops; ex.info = info || ex.info; resetProg(ex); ex.estimate = null; t = ex; save(); }
     else t = newTour(name || 'Imported tour', stops, info);
   } else { t.stops = t.stops.concat(stops); t.estimate = null; save(); }
   const off = stops.filter(s => !activeOn(s.schedule)).length;
@@ -1305,8 +1323,8 @@ window.onBack = () => {
 };
 syncSatBtns();
 (function boot() {
-  const id = sessionStorage.getItem('tournav.me'), u = D.users.find(x => x.id === id);
-  if (u) { setMe(u); renderHome(); } else renderLogin();
+  const id = sessionStorage.getItem('tournav.me'), u = users().find(x => x.id === id);
+  if (u && TOKEN) { setMe(u); renderHome(); syncNow(); } else renderLogin();
   if (IS_ANDROID && Android.takeImport) { const t = Android.takeImport(); if (t) { try { const j = JSON.parse(t); setTimeout(() => importB64(j.b64, j.name), 300); } catch (e) {} } }
   if ('serviceWorker' in navigator && !IS_ANDROID && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
