@@ -10,8 +10,8 @@ android {
         applicationId = "io.github.m7mdloverrr.tour"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "2.7"
+        versionCode = 12
+        versionName = "2.8"
     }
     buildTypes {
         release {

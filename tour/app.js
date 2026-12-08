@@ -480,6 +480,7 @@ function tspOrder(C) {
   }
   return best;
 }
+const SORT_METHODS = ['Straight line', 'Streets', 'Smart'];
 async function optimize() {
   const pend = T.stops.filter(isOpen), okStops = pend.filter(hasCoord);
   if (okStops.length < 2) return toast('Need at least 2 open stops with a location.');
@@ -494,16 +495,22 @@ async function optimize() {
   }
   const real = !!M;
   if (!M) M = pts.map(a => pts.map(b => hav(a, b)));
-  // stops at most 50 m apart: walk instead of driving (walking time ~1.3 m/s)
+  // each tap tries the next method: straight line, streets (nearest first), smart (stops <= 50 m apart are walked)
+  const meth = T.sortM = ((T.sortM ?? -1) + 1) % SORT_METHODS.length;
   const C = M.map((r, i) => r.map((v, k) => { const w = hav(pts[i], pts[k]); return i && k && i !== k && w <= 50 ? Math.min(v, w / 1.3) : v; }));
-  const path = tspOrder(C);
-  let total = 0; for (let i = 1; i < n; i++) total += M[path[i - 1]][path[i]];
+  let path;
+  if (meth === 0) path = tspOrder(pts.map(a => pts.map(b => hav(a, b))));
+  else if (meth === 1) {
+    path = [0]; const left = new Set(pts.map((_, i) => i).slice(1));
+    while (left.size) { const l = path[path.length - 1]; let b = -1; for (const i of left) if (b < 0 || M[l][i] < M[l][b]) b = i; path.push(b); left.delete(b); }
+  } else path = tspOrder(C);
+  let total = 0; for (let i = 1; i < n; i++) total += C[path[i - 1]][path[i]];
   const ordered = path.slice(1).map(i => okStops[i - 1]);
   const rest = T.stops.filter(s => !ordered.includes(s));
   T.stops = T.stops.filter(s => stStatus(s)).concat(ordered, rest.filter(s => !stStatus(s)));
   T.estimate = real ? total : null;
   save(); busy(false); renderPlanner();
-  toast('Sorted ' + ordered.length + ' stops: nearest first' + (p ? ' from your location' : '') + '.');
+  toast(t('Sort {0}/3: {1}', meth + 1, SORT_METHODS[meth]) + (real ? ' – ' + t('approx. {0} min driving', Math.round(total / 60)) : '') + '. ' + t('Tap Sort again for the next method.'));
 }
 
 // ---------- planner ----------
