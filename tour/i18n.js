@@ -199,6 +199,7 @@
     ['Saving photo {0} / {1}…', 'Foto {0} / {1} wird gespeichert…', 'جارٍ حفظ الصورة {0} / {1}…'],
     ['At the roundabout, take the {0} exit onto {1}', 'Im Kreisverkehr die {0} Ausfahrt auf {1} nehmen', 'في الدوار، اسلك المخرج {0} إلى {1}'],
     ['Only the admin can edit tours', 'Nur der Admin kann Touren bearbeiten', 'فقط المدير يمكنه تعديل الجولات'],
+    ['All tours', 'Alle Touren', 'كل الجولات'], ['Done · photo', 'Erledigt · Foto', 'تم · مع صورة'], ['Done · no photo', 'Erledigt · kein Foto', 'تم · بدون صورة'], ['Not visited', 'Nicht besucht', 'لم تتم الزيارة'],
     ['Pasted tour', 'Eingefügte Tour', 'جولة ملصقة'], ['Could not load tour', 'Tour konnte nicht geladen werden', 'تعذر تحميل الجولة']
   ];
   const col = L === 'de' ? 1 : 2, X = {}, P = [];
