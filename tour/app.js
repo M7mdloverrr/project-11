@@ -494,10 +494,8 @@ async function optimize() {
   }
   const real = !!M;
   if (!M) M = pts.map(a => pts.map(b => hav(a, b)));
-  // stops a short walk apart: use the walking time, so close stops stay together despite one-way streets
-  const C = M.map((r, i) => r.map((v, k) => { const w = hav(pts[i], pts[k]); return i && k && w < 300 ? Math.min(v, w * 1.3 / 1.3) : v; }));
-  const path = tspOrder(C);
-  let total = 0; for (let i = 1; i < n; i++) total += C[path[i - 1]][path[i]];
+  const path = tspOrder(M);
+  let total = 0; for (let i = 1; i < n; i++) total += M[path[i - 1]][path[i]];
   const ordered = path.slice(1).map(i => okStops[i - 1]);
   const rest = T.stops.filter(s => !ordered.includes(s));
   T.stops = T.stops.filter(s => stStatus(s)).concat(ordered, rest.filter(s => !stStatus(s)));
@@ -507,7 +505,7 @@ async function optimize() {
 }
 
 // ---------- planner ----------
-let planMap = null, planMarkers = [];
+let planMap = null, planMarkers = [], planRoadCache = {}, planRoadKey = '';
 function badges(s) {
   const st = stStatus(s), b = [];
   if (st === 'done') b.push('<span class="badge done">Done</span>');
@@ -702,12 +700,25 @@ function drawPlanMap() {
     const el = pinEl(i + 1, pinCls(s)); el.onclick = e => { e.stopPropagation(); openStop(s); };
     planMarkers.push(new maplibregl.Marker({ element: el }).setLngLat(ll(s)).addTo(planMap));
   });
-  const set = () => {
-    const src = planMap.getSource('order'), data = { type: 'Feature', geometry: { type: 'LineString', coordinates: coords } };
+  const key = coords.map(c => c.join(',')).join(';');
+  const set = line => {
+    const road = !!line, data = { type: 'Feature', geometry: { type: 'LineString', coordinates: line || coords } };
+    const src = planMap.getSource('order');
     if (src) src.setData(data);
-    else { planMap.addSource('order', { type: 'geojson', data }); planMap.addLayer({ id: 'order', type: 'line', source: 'order', paint: { 'line-color': '#1565c0', 'line-width': 3, 'line-dasharray': [2, 1.5] } }); }
+    else { planMap.addSource('order', { type: 'geojson', data }); planMap.addLayer({ id: 'order', type: 'line', source: 'order', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#1565c0', 'line-width': 4 } }); }
+    planMap.setPaintProperty('order', 'line-dasharray', road ? [1, 0] : [2, 1.5]);
+    planMap.setPaintProperty('order', 'line-opacity', road ? 0.75 : 1);
   };
-  if (planMap.isStyleLoaded()) set(); else planMap.once('load', set);
+  const draw = () => {
+    set(planRoadCache[key]);
+    if (planRoadCache[key] || coords.length < 2) return;
+    osrm('route', coords, 'overview=full&geometries=geojson&continue_straight=false').then(j => {
+      planRoadCache[key] = j.routes[0].geometry.coordinates;
+      if (planMap.getSource('order') && key === planRoadKey) set(planRoadCache[key]);
+    }).catch(() => {});
+  };
+  planRoadKey = key;
+  if (planMap.isStyleLoaded()) draw(); else planMap.once('load', draw);
   if (coords.length) { const b = coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0])); planMap.fitBounds(b, { padding: 40, maxZoom: 15, duration: 0 }); }
 }
 function toggleMap() {
