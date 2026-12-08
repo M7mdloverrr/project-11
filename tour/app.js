@@ -494,7 +494,9 @@ async function optimize() {
   }
   const real = !!M;
   if (!M) M = pts.map(a => pts.map(b => hav(a, b)));
-  const path = tspOrder(M);
+  // stops at most 50 m apart: walk instead of driving (walking time ~1.3 m/s)
+  const C = M.map((r, i) => r.map((v, k) => { const w = hav(pts[i], pts[k]); return i && k && i !== k && w <= 50 ? Math.min(v, w / 1.3) : v; }));
+  const path = tspOrder(C);
   let total = 0; for (let i = 1; i < n; i++) total += M[path[i - 1]][path[i]];
   const ordered = path.slice(1).map(i => okStops[i - 1]);
   const rest = T.stops.filter(s => !ordered.includes(s));
