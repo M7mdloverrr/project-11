@@ -4,6 +4,9 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.webkit.ValueCallback
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
@@ -26,6 +29,8 @@ class MainActivity : Activity(), LocationListener {
     private lateinit var web: WebView
     private val lm by lazy { getSystemService(Context.LOCATION_SERVICE) as LocationManager }
     private var wantLocation = false
+    private var pendingImport: String? = null
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,13 +47,56 @@ class MainActivity : Activity(), LocationListener {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 loader.shouldInterceptRequest(request.url)
         }
-        web.webChromeClient = WebChromeClient()
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                fileCallback?.onReceiveValue(null)
+                fileCallback = cb
+                val i = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                return try { startActivityForResult(Intent.createChooser(i, "Choose tour file"), 2); true } catch (e: Exception) { fileCallback = null; false }
+            }
+        }
         web.addJavascriptInterface(Bridge(), "Android")
         setContentView(web)
+        readIntent(intent)
         web.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { handleBack() }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readIntent(intent)
+        pendingImport?.let { pendingImport = null; deliver(it) }
+    }
+
+    private fun readIntent(i: Intent?) {
+        val uri: Uri? = when (i?.action) {
+            Intent.ACTION_VIEW -> i.data
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_STREAM)
+            else -> null
+        }
+        if (uri != null) readUri(uri)?.let { pendingImport = it }
+        else if (i?.action == Intent.ACTION_SEND) i.getStringExtra(Intent.EXTRA_TEXT)?.let { pendingImport = it }
+    }
+
+    private fun readUri(uri: Uri): String? = try {
+        contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+    } catch (e: Exception) { null }
+
+    private fun deliver(text: String) {
+        web.evaluateJavascript("window.importText && importText(" + org.json.JSONObject.quote(text) + ")", null)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != 2) return
+        val cb = fileCallback ?: return
+        fileCallback = null
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) { cb.onReceiveValue(null); return }
+        cb.onReceiveValue(null)
+        readUri(uri)?.let { deliver(it) }
     }
 
     private fun handleBack() {
@@ -58,6 +106,9 @@ class MainActivity : Activity(), LocationListener {
     }
 
     inner class Bridge {
+        @JavascriptInterface
+        fun takeImport(): String { val t = pendingImport ?: ""; pendingImport = null; return t }
+
         @JavascriptInterface
         fun vibrate(ms: Int) {
             val v = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
