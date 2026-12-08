@@ -86,6 +86,8 @@
     ['Need at least 2 open stops with a location.', 'Mindestens 2 offene Stopps mit Standort nötig.', 'يلزم محطتان مفتوحتان على الأقل مع موقع.'],
     ['Calculating driving times between {0} stops…', 'Fahrzeiten zwischen {0} Stopps werden berechnet…', 'جارٍ حساب أوقات القيادة بين {0} محطة…'],
     ['Sorted {0} stops: nearest first from your location.', '{0} Stopps sortiert: nächste zuerst ab deinem Standort.', 'تم ترتيب {0} محطة: الأقرب أولاً من موقعك.'],
+    ['Sort {0}/3: {1}', 'Sortierung {0}/3: {1}', 'الترتيب {0}/3: {1}'], ['Straight line', 'Luftlinie', 'خط مستقيم'], ['Streets', 'Straßen', 'الشوارع'], ['Smart', 'Smart', 'ذكي'],
+    ['approx. {0} min driving', 'ca. {0} Min. Fahrt', 'حوالي {0} د قيادة'], ['Tap Sort again for the next method.', 'Nochmal Sortieren tippen für die nächste Methode.', 'اضغط ترتيب مرة أخرى للطريقة التالية.'],
     ['Sorted {0} stops: nearest first.', '{0} Stopps sortiert: nächste zuerst.', 'تم ترتيب {0} محطة: الأقرب أولاً.'],
     // stop states
     ['Done', 'Erledigt', 'منجز'], ['Skipped', 'Übersprungen', 'متخطى'], ['Not today', 'Nicht heute', 'ليس اليوم'],
